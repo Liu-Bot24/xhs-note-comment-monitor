@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小红书笔记采集与巡查 · 巡查结果</title>
+<link rel="stylesheet" href="/ai/style.css">
+<script src="/ai/app.js" type="module"></script>
+</head>
+<body>
+<main>
+ <header>
+  <div class="brand"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="3" y="3" width="25" height="9" rx="3"/><path d="M8 12v11q0 3 3 3h4M8 18h7m3 0h11m-11 8h8"/></svg>小红书笔记采集与巡查</div>
+  <nav><a id="home" href="http://127.0.0.1:8795/">采集首页</a><a href="/ai/" id="real">巡查结果</a><a href="/ai/?settings=1" id="setup">模型配置</a></nav>
+ </header>
+ <div id="notice" role="status" hidden></div>
+ <section id="reports">
+  <div class="toolbar">
+   <label id="choose">巡查轮次 <select id="run"></select></label>
+   <button id="export" hidden>下载巡查结果（JSON）</button>
+  </div>
+  <div id="empty" hidden><h1>尚无巡查结果</h1><p>请先在采集首页新建巡查计划。首次巡查后，这里会显示模型判断和关键词匹配的结果。</p><a href="http://127.0.0.1:8795/">返回采集首页</a>　<a href="/ai/?settings=1">模型配置</a></div>
+  <div id="report" hidden>
+   <div class="lead">
+    <div><h1 id="headline"></h1><p id="coverage"></p></div>
+   </div>
+   <details class="rule"><summary>本轮巡查规则</summary><p id="criteria"></p></details>
+   <div id="actions" hidden><button id="analyze" class="primary">开始模型判断</button><small id="remaining"></small></div>
+   <div class="toolbar" id="filters">
+    <div role="group" aria-label="筛选评论" id="tabs"></div>
+    <label id="openOnly"><input type="checkbox" id="unhandled"> 只看待处理</label>
+   </div>
+   <section id="facets" hidden></section>
+   <section id="cards"></section>
+   <div id="footnote"></div>
+  </div>
+ </section>
+ <section id="settings" hidden>
+  <h1>模型配置</h1>
+  <p>选择模型服务支持的接口。保存不会调用模型，测试连接会使用一条测试文本。</p>
+  <div class="layout">
+   <form id="modelForm">
+    <label>接口协议<select id="protocol"><option value="chat">Chat Completions</option><option value="responses">Responses API</option></select></label>
+    <label>接口地址（Base URL）<input type="url" id="url" required placeholder="https://服务商域名/v1" autocomplete="off"></label>
+    <small>填到版本路径即可，支持本机 HTTP 服务和远程 HTTPS 服务。</small>
+    <label>模型 ID<input type="text" id="model" maxlength="120" required placeholder="填写服务商提供的模型名称" autocomplete="off"></label>
+    <label>API Key<input type="password" id="key" autocomplete="off" placeholder="本机免密模型可留空"></label>
+    <small id="keyInfo"></small>
+    <label>每日调用上限（北京时间）<input type="number" id="cap" min="1" max="10000" value="50" required></label>
+    <label class="check"><input type="checkbox" id="auto"> 对已启用巡查计划中的新增和修改评论自动执行模型判断</label>
+    <div class="buttons"><button id="test" type="button">测试连接</button><button id="saveConfig" class="primary">保存并返回采集首页</button></div>
+    <p role="status" id="testResult"></p>
+   </form>
+   <aside>
+    <h2>运行状态</h2>
+    <div id="health"></div>
+    <div class="buttons"><button id="pause">暂停自动判断</button><button id="forget">清除密钥</button></div>
+    <h2>发送哪些内容</h2>
+    <p>每条评论调用一次。发送本轮巡查规则、笔记标题和正文、评论原话、修改前的内容及上下级评论。只分析文字，不发送图片、账号凭据、作者昵称字段或笔记链接字段。</p>
+    <p>自动判断仅处理开启后新增的待判断评论。历史评论可在巡查结果页手动判断。接口失败后暂停，不自动重试。</p>
+    <a href="/ai/">查看巡查结果 →</a>
+   </aside>
+  </div>
+ </section>
+ <dialog id="thread">
+  <header><strong id="detailType">评论定位</strong><button id="back">返回巡查结果</button></header>
+  <div id="detail"></div>
+ </dialog>
+</main>
+</body></html>

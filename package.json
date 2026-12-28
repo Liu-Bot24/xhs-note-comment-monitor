@@ -1,0 +1,20 @@
+{
+  "name": "xhs-note-export",
+  "version": "1.0.0",
+  "description": "小红书笔记与评论采集、楼中楼归档和多项目舆情巡查。",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=22.13" },
+  "exports": { ".": "./src/index.js" },
+  "scripts": {
+    "start": "node service/server.mjs --with-ai",
+    "start:ai": "node service/ai-server.mjs",
+    "start:api": "node service/server.mjs --direct",
+    "test:service": "node --test --test-concurrency=1 tests/core.test.mjs tests/note.test.mjs tests/service*.test.mjs",
+    "test": "npm run test:service",
+    "test:dom": "node --test tests/browser.test.mjs",
+    "check": "npm test"
+  },
+  "dependencies": { "fflate": "0.8.2", "playwright": "1.62.1" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}

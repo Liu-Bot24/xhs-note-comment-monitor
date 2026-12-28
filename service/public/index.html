@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小红书笔记采集与巡查 · 采集首页</title>
+<link rel="stylesheet" href="/main.css">
+<script defer src="/main.js"></script>
+</head>
+<body>
+<main>
+<header>
+ <h1><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="3" y="3" width="25" height="9" rx="3"/><path d="M8 12v11q0 3 3 3h4M8 18h7m3 0h11m-11 8h8"/></svg>小红书笔记采集与巡查</h1>
+ <nav id="serviceNav"><a id="resultsLink" href="http://127.0.0.1:8796/ai/">巡查结果</a><a id="configLink" href="http://127.0.0.1:8796/ai/?settings=1">模型配置</a><button id="docs">腾讯文档授权</button></nav>
+</header>
+<p id="configSaved" role="status" hidden>模型配置已保存</p>
+<div class="controls projectbar">
+ <div><label for="project">项目</label> <select id="project" aria-label="选择项目"></select> <button id="newProject">新建项目</button></div>
+ <button id="schedule">新建巡查计划</button>
+</div>
+<section class="editor">
+ <aside>
+  <strong id="state" role="status">正在连接</strong>
+  <img id="code" width="156" height="156" alt="小红书登录二维码" hidden>
+  <span id="hint"></span>
+  <button id="auth" hidden>获取二维码</button>
+ </aside>
+ <form id="batch">
+  <div class="controls">
+   <label for="links">笔记链接</label>
+   <nav id="importTools" hidden>
+    <a href="/api/import/template.xlsx" download="笔记链接导入模板.xlsx">下载 Excel 模板</a>
+    <button type="button" id="upload">从 Excel 导入</button>
+    <button type="button" id="readDocs">从腾讯文档导入</button>
+   </nav>
+  </div>
+  <input type="file" id="xlsx" accept=".xlsx" hidden>
+  <textarea id="links" placeholder="粘贴小红书分享内容或链接，每行一条，最多 200 条" required></textarea>
+  <div class="controls">
+   <label><input id="images" type="checkbox" checked> 保存笔记和评论配图</label>
+   <button class="primary">开始采集</button>
+  </div>
+ </form>
+</section>
+<section id="receipt" hidden aria-live="polite"></section>
+<p id="warning" role="alert" hidden></p>
+<section id="patrol" class="history" hidden>
+ <h2>巡查计划</h2>
+ <div id="plans"></div>
+</section>
+<section class="history">
+ <div class="controls"><h2>最近采集任务</h2><button id="resume" hidden>恢复采集</button></div>
+ <div id="tasks"></div>
+</section>
+<dialog id="new">
+ <form id="projectForm">
+  <label for="projectName">项目名称</label>
+  <input id="projectName" required maxlength="80">
+  <div class="controls"><button type="button" id="cancelNew">取消</button><button class="primary">新建项目</button></div>
+  <p id="projectError" class="alert"></p>
+ </form>
+</dialog>
+<dialog id="plan">
+ <form id="settings">
+  <div class="controls"><h2 id="scheduleTitle">新建巡查计划</h2><button type="button" id="back">关闭</button></div>
+  <div class="split">
+   <div>
+    <label for="prompt">模型判断</label>
+    <textarea id="prompt" maxlength="12000" placeholder="填写模型判断标准。只用关键词时留空"></textarea>
+    <fieldset id="keywordEditor">
+     <legend>关键词匹配</legend>
+     <div id="colorTabs"></div>
+     <div id="colorFields"></div>
+     <small>按原文包含匹配。逗号、顿号或换行分隔。空组不参与匹配。</small>
+    </fieldset>
+    <label for="owner">预约人</label>
+    <input id="owner" maxlength="60" placeholder="选填，方便其他人联系">
+    <fieldset><legend>巡查范围</legend>
+     <div id="scopeProjects" hidden></div>
+     <label><input type="checkbox" id="whole" checked> 整个项目，含以后新增的笔记</label>
+     <div id="scope"></div>
+     <small id="scopeSummary"></small>
+    </fieldset>
+   </div>
+   <div>
+    <div class="controls"><strong>巡查时段 · 每天（北京时间）</strong><small>每格 15 分钟</small></div>
+    <div id="legend"><span>空闲</span><span>已选择</span><span>已占用</span></div>
+    <div id="slots"></div>
+    <div id="ranges" aria-live="polite"></div>
+    <div id="occupied"></div>
+    <small>连续格合为一次巡查。结束时读完当前笔记，下次从未完成处继续。</small>
+   </div>
+  </div>
+  <label><input type="checkbox" id="existing"> 首次巡查包含已有评论</label>
+  <small>请设置模型判断或关键词匹配规则，也可以同时使用。关键词在本地匹配，模型需先配置。结果见「巡查结果」。</small>
+  <p id="planError" role="alert" class="alert"></p>
+  <div class="controls"><button type="submit" value="draft">保存草稿（不占用时段）</button><button class="primary" value="reserve">启用巡查计划</button></div>
+ </form>
+</dialog>
+<dialog id="importDialog">
+ <div class="controls"><h2 id="importTitle">导入笔记链接</h2><button id="closeImport">关闭</button></div>
+ <p id="fallback"></p>
+ <div id="docsInput" hidden>
+  <label for="sheetUrl">腾讯文档表格链接</label>
+  <div class="controls"><input id="sheetUrl" type="url" placeholder="https://docs.qq.com/sheet/…" autocomplete="off"><button id="readSheets">读取工作表</button></div>
+ </div>
+ <div id="sheetOptions" hidden>
+  <label for="sheetName">工作表</label>
+  <select id="sheetName"></select>
+  <div id="mapping" hidden>
+   <div class="fields">
+    <label>项目名称列<select id="projectColumn"></select></label>
+    <label>笔记链接列<select id="linkColumn"></select></label>
+   </div>
+   <label><input id="headerRow" type="checkbox" checked> 第一行是表头</label>
+   <div id="sampleRows"></div>
+   <button id="previewImport">预览导入</button>
+  </div>
+ </div>
+ <p id="importMessage" role="status"></p>
+ <section id="overview" hidden>
+  <strong id="summary"></strong>
+  <div id="groups"></div>
+  <details id="errors"><summary></summary><div></div></details>
+  <label id="skipLabel"><input type="checkbox" id="skipInvalid"> 跳过已列出的无效行</label>
+  <div class="controls"><label><input type="checkbox" id="importImages"> 保存笔记和评论配图</label>
+   <button class="primary" id="commitImport">确认并开始采集</button>
+  </div>
+ </section>
+</dialog>
+<dialog id="bind">
+ <h2>腾讯文档授权</h2>
+ <p><a href="https://docs.qq.com/open/auth/mcp.html" target="_blank" rel="noreferrer">获取 Token ↗</a> 后粘贴到下方。</p>
+ <p id="tokenStatus" role="status"></p>
+ <input id="token" type="password" placeholder="腾讯文档 Token" aria-label="腾讯文档 Token" autocomplete="off">
+ <div class="controls"><button id="clear">清除授权</button><div><button id="cancel">取消</button> <button id="save" class="primary">保存授权</button></div></div>
+</dialog>
+</main></body></html>
