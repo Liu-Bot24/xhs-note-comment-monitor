@@ -84,7 +84,7 @@ for(const target of process.argv.length>2?process.argv.slice(2):targets){
   const list=listPackage(asar).map(x=>x.replaceAll('\\','/').replace(/^\//,''))
   const manifest=JSON.parse(extractFile(asar,'package.json').toString())
   assert.equal(manifest.version,project.version)
-  for(const name of [manifest.main,'desktop/icon.png','desktop/browser.mjs','service/schema.sql','service/public/desktop.js',
+  for(const name of [manifest.main,'desktop/icon.png','desktop/browser.mjs','desktop/pacing.mjs','service/schema.sql','service/public/desktop.js',
     'service/public/ai.html','node_modules/playwright-core/index.mjs','node_modules/fflate/umd/index.js'])
     assert(list.includes(name),name)
   for(const path of list){

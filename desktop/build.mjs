@@ -26,7 +26,7 @@ const asar=join(temp,'app.asar')
 const {productName:name,version}=project
 const platformFiles=[
   'desktop/main.mjs','desktop/app.mjs','desktop/workspace.mjs','desktop/browser.mjs',
-  'desktop/notices.mjs','desktop/history.mjs','note.mjs',
+  'desktop/notices.mjs','desktop/history.mjs','desktop/pacing.mjs','note.mjs',
   'service/ai-server.mjs','service/ai.mjs','service/assist.mjs','service/browser-path.mjs',
   'service/credentials.mjs','service/direct.mjs','service/entries.mjs','service/fields.mjs',
   'service/images.mjs','service/imports.mjs','service/inspection.mjs','service/login.mjs',

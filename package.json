@@ -10,7 +10,7 @@
     "desktop": "npm --prefix desktop run start",
     "desktop:build": "npm --prefix desktop run build",
     "desktop:verify": "npm --prefix desktop run verify",
-    "test:desktop": "node --test tests/desktop.test.mjs",
+    "test:desktop": "node --test tests/desktop.test.mjs tests/pacing.test.mjs",
     "test:desktop-browser": "node tests/desktop-browser.mjs",
     "test:desktop-app": "node desktop/icons.mjs && node tests/desktop-smoke.mjs",
     "start": "node service/server.mjs --with-ai",

@@ -5,12 +5,14 @@ import {openStore,Problem} from '../service/store.mjs'
 import {browserProfile} from './browser.mjs'
 import {workspace} from './workspace.mjs'
 import {notices} from './notices.mjs'
+import {pacing} from './pacing.mjs'
 
 export const headerName='X-Inspector-Desktop'
 export async function startDesktop({dir,safeStorage,system,profileOptions,request,clock,images}){
   const data=workspace(dir,safeStorage)
   await data.unlock()
   const {store,get,set}=data
+  const pace=pacing(data,{clock})
   const profile=browserProfile(data,profileOptions)
   const access=randomBytes(32).toString('hex')
   const authorize=req=>req.headers[headerName.toLowerCase()]===access
@@ -19,14 +21,16 @@ export async function startDesktop({dir,safeStorage,system,profileOptions,reques
   const preferences=()=>({
     channel:profile.channel(),choices:profile.choices(),autostart:system.autostart(),
     background:get('background',true),version:system.version,notice: noticesFor.status(),
-    workspace:data.identity.workspaceId,protocol:data.identity.protocolVersion
+    workspace:data.identity.workspaceId,protocol:data.identity.protocolVersion,
+    pacing:pace.config(),pacingDefaults:pace.defaults
   })
   function activity(){
     const {sql}=store
     return {lastSuccess:sql("SELECT captured_at FROM notes WHERE status='ok' ORDER BY capture_id DESC LIMIT 1").get()?.captured_at,
       next:sql('SELECT min(next_at) at FROM plans WHERE enabled=1').get().at,
       pending:sql("SELECT count(*) n FROM items WHERE state IN ('queued','waiting_login','running','blocked')").get().n,
-      delivery:get('delivery')?.state,noticeError,keyLocked:data.locked(),lastNotice:get('lastNotice')}
+      queued:sql("SELECT count(*) n FROM items WHERE state IN ('queued','waiting_login')").get().n,
+      pacing:pace.status(),delivery:get('delivery')?.state,noticeError,keyLocked:data.locked(),lastNotice:get('lastNotice')}
   }
   async function handle(action,input,queue){
     if(closing)throw new Problem('正在退出。',409)
@@ -39,11 +43,13 @@ export async function startDesktop({dir,safeStorage,system,profileOptions,reques
         throw new Problem('请先安装所选浏览器。')
       if(channel!==profile.channel()&&(queue.status().busy||queue.status().paused))throw new Problem('请先结束当前任务再切换浏览器。',409)
       store.transaction(()=>{
+        if(input.pacing!==undefined)pace.configure(input.pacing)
         noticesFor.configure(input)
         set('background',background)
         if(system.autostart()!==autostart)system.setAutostart(autostart)
       })
       if(channel!==profile.channel())await queue.changeBrowser(channel)
+      queue.recheck()
       return preferences()
     }
     if(action==='browser'){await queue.showBrowser();return {ok:true}}
@@ -63,7 +69,7 @@ export async function startDesktop({dir,safeStorage,system,profileOptions,reques
     }
     throw new Problem('未找到操作。',404)
   }
-  const app=service(store,{profile,authorize,request,clock,pictures:images,
+  const app=service(store,{profile,authorize,request,clock,pictures:images,pace,
     idleMs:5*60*1000,credentialVault:data.credentialVault,desktop:{results:()=>results,handle,activity}})
   async function close(){
     if(closing)return
@@ -94,6 +100,6 @@ export async function startDesktop({dir,safeStorage,system,profileOptions,reques
       background:()=>get('background',true),notices:noticesFor,
       allows:url=>{try{return origins.has(new URL(url).origin)}catch{return false}},
       headers:{[headerName]:access},
-      wake(){if(!closing){app.patrol.tick();tick()}}}
+      wake(){if(!closing){app.patrol.tick();app.queue.recheck();tick()}}}
   }catch(e){await close();throw e}
 }

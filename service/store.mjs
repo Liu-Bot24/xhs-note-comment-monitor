@@ -147,9 +147,8 @@ export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
       WHERE i.state='queued' AND (r.deadline IS NULL OR r.deadline>?)
       ORDER BY r.deadline IS NULL,r.deadline,i.item_id LIMIT 1`).get(at)
   }
-  function mark(item,state,reason=null) {
+  function mark(item,state,reason=null,time=now()) {
     function update(){
-      const time=now()
       sql("UPDATE items SET state=?,reason=?,updated_at=?,attempts=attempts+(?='running') WHERE item_id=?")
         .run(state,reason,time,state,item.item_id)
       if(state==='running')onAttempt?.(sql,item,time)

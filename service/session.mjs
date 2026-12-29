@@ -44,10 +44,10 @@ export async function checkLogin(context){
   }finally{await page.close().catch(()=>{})}
 }
 
-export function worker(store,{profile,launch=profile?.launch??launchSession,login=profile?.login??signIn,storage=credentials(store),verifyLogin=checkLogin,direct=false,read=profile?.read??(direct?readDirect:readNote),pictures=archive,idleMs=15000,assist,clock=()=>new Date(),retryDelay=2500}={}){
+export function worker(store,{profile,pace,launch=profile?.launch??launchSession,login=profile?.login??signIn,storage=credentials(store),verifyLogin=checkLogin,direct=false,read=profile?.read??(direct?readDirect:readNote),pictures=archive,idleMs=15000,assist,clock=()=>new Date(),retryDelay=2500}={}){
   if(profile)storage=profile.session
   let {value:state,locked}=storage.read('xiaohongshu')
-  let context,qr,active,timer,issue=null,closing=false,version=0
+  let context,qr,active,timer,nextTimer,issue=null,closing=false,version=0
   let restored=!!state,stored=!!state,saveError=false
   let auth=locked?'locked':state?'ready':'signed_out'
   async function remember(ctx){
@@ -133,32 +133,70 @@ export function worker(store,{profile,launch=profile?.launch??launchSession,logi
       }
     }finally{qr=undefined}
   }
+  // Leave waiting items queued. A newly due patrol can take priority, and an
+  // expired window cannot start a read just because a timeout has fired.
+  function deferred(){
+    if(!pace)return false
+    const {until,now}=pace.status()
+    if(!until)return false
+    clearTimeout(nextTimer)
+    nextTimer=setTimeout(recheck,Math.min(86400000,Math.max(1,until-now)))
+    nextTimer.unref()
+    return true
+  }
+  function recheck(){
+    if(!pace||closing||active||paused||issue||auth==='locked')return
+    clearTimeout(nextTimer)
+    const at=clock().toISOString()
+    if(!store.next(at)&&!store.sql(`SELECT 1 FROM items i LEFT JOIN runs r USING(task_id)
+      WHERE i.state='waiting_login' AND (r.deadline IS NULL OR r.deadline>?) LIMIT 1`).get(at))return
+    if(!deferred())start(auth!=='ready')
+  }
   async function run(forceLogin){
     if(auth==='locked')return
     if(forceLogin&&state)auth='ready'
     if(forceLogin&&!state)await connect(store.sql("SELECT task_id FROM items WHERE state='waiting_login' LIMIT 1").get()?.task_id??store.next(clock().toISOString())?.task_id??null)
     while(!closing&&!paused&&auth==='ready'){
       const item=store.next(clock().toISOString())
-      if(!item)break
+      if(!item||deferred())break
       if(profile&&context&&!context.browser()?.isConnected())context=undefined
-      context??=await launch(state)
+      if(!context){
+        context=await launch(state)
+        if(pace)continue // Re-select after startup, which can outlast a reservation.
+      }
       if(closing)break
-      store.mark(item,'running')
+      let url
+      try{url=store.link(item)}
+      catch(e){store.mark(item,'failed',e instanceof Problem?e.message:'read_failed');continue}
+      store.mark(item,'running',null,clock().toISOString())
       let result,capture
       try{
-        const url=store.link(item)
         const readOnce=async()=>{
           const r=await read(url,{session:context,expectedId:item.expected_id})
           if(r.metrics)store.recordRequest(item,r.metrics)
           return r
         }
         result=await readOnce()
-        if(profile&&transient(result)&&!closing){
-          await wait(retryDelay,null,{signal:abort.signal})
-          const deadline=store.sql('SELECT deadline FROM runs WHERE task_id=?').get(item.task_id)?.deadline
-          if(!deadline||deadline>clock().toISOString())result=await readOnce()
+        for(let attempt=1;profile&&transient(result)&&!closing;attempt++){
+          const delay=pace?pace.retryDelay(attempt):attempt===1?retryDelay:null
+          if(delay===null||pace&&!delay)break
+          const deadline=()=>store.sql('SELECT deadline FROM runs WHERE task_id=?').get(item.task_id)?.deadline
+          try{
+            const end=deadline()
+            if(end&&clock().getTime()+delay>=Date.parse(end))break
+            await wait(delay,null,{signal:abort.signal})
+          }finally{pace?.clearRetry()}
+          const end=deadline()
+          if(closing||end&&end<=clock().toISOString()||pace&&pace.config().retries<attempt)break
+          result=await readOnce()
         }
         if(['ok','partial'].includes(result.status))capture=store.save(item,result)
+        if(capture&&item.save_images){
+          if(['blocked','login_required'].includes(result.reason))
+            store.sql("UPDATE images SET state='interrupted' WHERE capture_id=? AND state='pending'").run(capture)
+          else try{await pictures(store,capture,undefined,abort.signal)}
+          catch{store.sql("UPDATE images SET state='unavailable' WHERE capture_id=? AND state='pending'").run(capture)}
+        }
       }catch(e){
         if(closing){store.mark(item,'queued','interrupted');break}
         if(!context.browser()?.isConnected()||profile&&e.message==='browser_closed'){
@@ -167,13 +205,7 @@ export function worker(store,{profile,launch=profile?.launch??launchSession,logi
         }
         store.mark(item,'failed',e instanceof Problem?e.message:'read_failed')
         continue
-      }
-      if(capture&&item.save_images){
-        if(['blocked','login_required'].includes(result.reason))
-          store.sql("UPDATE images SET state='interrupted' WHERE capture_id=? AND state='pending'").run(capture)
-        else try{await pictures(store,capture,undefined,abort.signal)}
-        catch{store.sql("UPDATE images SET state='unavailable' WHERE capture_id=? AND state='pending'").run(capture)}
-      }
+      }finally{pace?.finish()}
       if(closing){store.mark(item,capture?result.status:'queued',capture?result.reason:'interrupted');break}
       const recoverable=['timeout','navigation_failed','network_offline','stalled','invalid_page','api_declined','http_error']
       if(profile&&recoverable.includes(result.reason)&&++failures>=2){
@@ -219,6 +251,7 @@ export function worker(store,{profile,launch=profile?.launch??launchSession,logi
   function start(force=false){
     if(active||closing)return
     clearTimeout(timer)
+    clearTimeout(nextTimer)
     active=run(force).catch(async error=>{
       issue=problem(error,'launch')
       auth='browser_error'
@@ -230,9 +263,10 @@ export function worker(store,{profile,launch=profile?.launch??launchSession,logi
     })
   }
   function submit(){
+    if(pace)return recheck()
     if(!paused&&!(profile&&issue))start(auth!=='ready')
   }
-  return {status,submit,code:()=>qr,
+  return {status,submit,recheck,code:()=>qr,
     holdImported(){
       paused=!!store.sql("SELECT 1 FROM items WHERE state='blocked'").get()
     },
@@ -302,6 +336,7 @@ export function worker(store,{profile,launch=profile?.launch??launchSession,logi
     async close(){
       closing=true
       abort.abort()
+      clearTimeout(nextTimer)
       clearTimeout(timer)
       if(context&&(profile||auth==='waiting_scan'||auth==='starting'))await closeBrowser(context).catch(()=>{})
       await active?.catch(()=>{})

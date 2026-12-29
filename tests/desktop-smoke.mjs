@@ -14,6 +14,7 @@ const build=resolve('output/desktop-build')
 mkdirSync(build,{recursive:true})
 const base=mkdtempSync(join(build,'smoke-'))
 const binary=process.argv[2]
+const previousBinary=process.argv[3]
 const executablePath=binary?resolve(binary):createRequire(new URL('../desktop/package.json',import.meta.url))('electron')
 const errors=[]
 const sample='offline-'+randomUUID()
@@ -30,6 +31,22 @@ inspections(source,null).create({prompt:rule,slots:[0],includeExisting:true})
 source.close()
 console.log('Hidden workspace',base)
 let commentRef
+if(previousBinary){
+  const previous=await electron.launch({executablePath:resolve(previousBinary),
+    args:['--background','--user-data-dir='+base,'--disable-gpu'],timeout:25000})
+  try{
+    assert.equal(await previous.evaluate(({app})=>app.getPath('userData')),base)
+    const page=await previous.firstWindow({timeout:15000})
+    await page.waitForSelector('#desktopSettings:not([hidden])',{timeout:12000})
+    const state=await page.evaluate(async value=>{
+      const old=await (await fetch('/api/desktop/settings')).json()
+      const stored=await (await fetch('/api/tencent',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({token:value})})).json()
+      return {version:old.version,saved:stored.tencentStored}
+    },sample)
+    assert.deepEqual(state,{version:'1.0.0',saved:true})
+  }finally{await previous.close()}
+}
 for(const pass of [1,2]){
   const app=await electron.launch({executablePath,args:[...binary?[]:[resolve('desktop')],'--background',
     '--user-data-dir='+base,'--disable-gpu'],timeout:25000})
@@ -53,6 +70,10 @@ for(const pass of [1,2]){
     if(pass===1){
       assert.equal(await app.evaluate(({app})=>app.getPath('userData')),base)
       assert.equal(await app.evaluate(({app})=>app.isPackaged),Boolean(binary))
+      if(previousBinary){
+        assert.equal(await page.evaluate(()=>fetch('/api/status').then(r=>r.json()).then(s=>s.tencent)),true)
+        console.log('PASS 1.0.0 to 1.1.0 with existing encrypted configuration')
+      }
       if(binary){
         const run=await app.evaluate(async({app},{exe,path})=>{
           const require=process.getBuiltinModule('module').createRequire(process.getBuiltinModule('node:path').join(app.getAppPath(),'package.json'))
@@ -75,6 +96,35 @@ for(const pass of [1,2]){
       await page.waitForSelector('#preferences[open]')
       assert.equal(await page.locator('#channel option').count(),2)
       await capture('settings')
+      await click('paceTab')
+      await page.waitForFunction(()=>document.activeElement.id==='paceTab')
+      assert.equal(await page.inputValue('#minSeconds'),'8')
+      assert.equal(await page.inputValue('#maxSeconds'),'15')
+      assert.equal(await page.inputValue('#hourly'),'60')
+      assert.equal(await page.inputValue('#daily'),'300')
+      await capture('pacing')
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(790,600))
+      await capture('pacing-compact')
+      const compact=await page.evaluate(()=>{
+        const form=document.getElementById('preferences')
+        const f=form.getBoundingClientRect()
+        return form.scrollWidth<=form.clientWidth+1&&f.bottom<=innerHeight&&
+          document.getElementById('savePreferences').getBoundingClientRect().bottom<=f.bottom
+      })
+      assert.equal(compact,true)
+      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1190,840))
+      await page.fill('#minSeconds','17')
+      await click('savePreferences')
+      await page.waitForFunction(()=>document.querySelector('#prefsMessage').textContent.includes('最短等待不能大于'))
+      await click('resetPace')
+      assert.equal(await page.inputValue('#minSeconds'),'8')
+      await page.fill('#daily','240')
+      await page.fill('#maxSeconds','22')
+      await page.fill('#batchSize','16')
+      await page.fill('#restSeconds','80')
+      await page.fill('#retries','0')
+      assert.equal(await page.isDisabled('#retryMinSeconds'),true)
+      await click('generalTab')
       await click('nativeNotice')
       await click('feishu')
       await capture('feishu')
@@ -125,8 +175,15 @@ for(const pass of [1,2]){
     }else{
       await page.waitForFunction(()=>document.querySelector('#docs').innerText.includes('已配置'))
       assert.ok((await page.locator('#project').textContent()).includes('本机离线检查'))
-      await click('desktopSettings')
+      await click('paceShortcut')
       await page.waitForSelector('#preferences[open]')
+      await page.waitForSelector('#pacePanel:not([hidden])')
+      assert.equal(await page.inputValue('#daily'),'240')
+      assert.equal(await page.inputValue('#maxSeconds'),'22')
+      assert.equal(await page.inputValue('#batchSize'),'16')
+      assert.equal(await page.inputValue('#restSeconds'),'80')
+      assert.equal(await page.inputValue('#retries'),'0')
+      await click('generalTab')
       assert.equal(await page.isChecked('#nativeNotice'),false)
       await click('closePreferences')
     }
@@ -180,6 +237,30 @@ for(const pass of [1,2]){
     }
     await click('home')
     await page.waitForSelector('#desktopSettings:not([hidden])')
+    if(pass===2){
+      await page.evaluate(()=>{
+        const original=window.fetch
+        const until=Date.now()+90000
+        window.fetch=async(...args)=>{
+          const r=await original(...args)
+          if(args[0]!=='/api/status')return r
+          const status=await r.json()
+          status.activity.queued=status.activity.pending=2
+          status.activity.pacing={...status.activity.pacing,hourUsed:16,dayUsed:16,until,reason:'batch',interval:10,rest:80}
+          return Response.json(status)
+        }
+        window.restoreStatus=()=>{window.fetch=original}
+      })
+      await page.waitForSelector('#paceNotice:not([hidden])')
+      assert.match(await page.locator('#paceReason').innerText(),/间隔 10 秒.*批间休息 80 秒/)
+      assert.match(await page.locator('#paceCountdown').innerText(),/剩余/)
+      const before=await page.locator('#paceCountdown').innerText()
+      await page.waitForFunction(value=>document.querySelector('#paceCountdown').innerText!==value,before)
+      await capture('mock-countdown')
+      assert.equal(await page.isVisible('#paceNotice'),true)
+      await page.evaluate(()=>window.restoreStatus())
+      await page.waitForSelector('#paceNotice',{state:'hidden'})
+    }
     assert.equal(new URL(page.url()).origin,origin)
     assert.equal(await shown(),false)
     assert.deepEqual(errors,[])

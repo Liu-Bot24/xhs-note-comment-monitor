@@ -53,7 +53,24 @@ code{font:13px Consolas,monospace;overflow-wrap:anywhere;color:var(--muted)}
 #stationDot[data-state=ready]{background:var(--accent);box-shadow:0 0 0 4px #ffe0e6}
 #stationDot[data-state=paused]{background:#b56e13;box-shadow:0 0 0 4px #fff0d7}
 #station button,.desktop .relink{font-size:13px;background:transparent;padding:4px 0;border:0;color:var(--action);border-radius:0}
-#station button{margin-left:auto}
+#station #paceShortcut{margin-left:auto;white-space:normal}
+#paceNotice{display:flex;align-items:baseline;gap:5px 14px;flex-wrap:wrap;padding:10px 14px;margin:-6px 0 18px;color:var(--ink);font-size:14px;border:1px solid #ffd9df;background:var(--tint);border-radius:10px}
+#paceCountdown{font-variant-numeric:tabular-nums;color:var(--action);font-weight:600}
+#paceNext{font-size:13px;margin-left:auto;color:var(--muted)}
+#prefTabs{display:flex;padding:3px;gap:2px;background:var(--bg);border-radius:24px}
+#prefTabs button{border-color:transparent;background:transparent;color:var(--muted);padding:5px 14px}
+#prefTabs [aria-pressed=true]{background:white;box-shadow:0 1px 5px #18181b14;color:var(--action);font-weight:600}
+#preferences #pacePanel{gap:7px;padding-top:10px}
+#pacePanel h3:not(:first-child){margin-top:4px}
+#pacePanel>h3{padding-top:9px;border-top:1px solid var(--border)}
+#resetPace{font-size:13px;color:var(--action);padding:3px 11px}
+.paceGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 14px}
+.paceGrid.retries{grid-template-columns:repeat(3,minmax(0,1fr))}
+.paceGrid label{font-size:13px;color:var(--ink)}
+#preferences .paceGrid input{display:block;width:100%;border-color:#d5d5d9;border-radius:8px;margin:3px 0 0;padding:6px 9px;font-size:15px;font-variant-numeric:tabular-nums}
+#preferences .paceGrid input:disabled{background:var(--bg);color:var(--muted)}
+#paceUsage{padding:8px 12px;color:#9a1831;background:var(--tint);font-size:13px;border-radius:8px;font-variant-numeric:tabular-nums}
+@media(max-width:500px){.paceGrid.retries{grid-template-columns:1fr 1fr}.paceGrid.retries label:first-child{grid-column:1/-1}#prefTabs{order:3;flex:1 0 100%}#prefTabs button{flex:1}}
 #notification{padding:10px 14px;border-left:3px solid var(--accent);margin:0 0 16px;font-size:14px;background:white;overflow-wrap:anywhere;white-space:pre-line}
 .desktop .item span{font-weight:600}
 .desktop .item small{margin-top:2px}

@@ -16,8 +16,10 @@
 <section id="station" hidden aria-label="本机采集状态">
  <div><span id="stationDot" aria-hidden="true"></span><strong id="stationName">本机采集</strong></div>
  <span id="lastRead"></span><span id="nextRead"></span><span id="waiting"></span>
+ <button type="button" id="paceShortcut" hidden>采集频率</button>
  <button type="button" id="showBrowser">打开采集浏览器 ↗</button>
 </section>
+<div id="paceNotice" hidden><strong id="paceReason"></strong><span id="paceCountdown"></span><span id="paceNext"></span></div>
 <p id="notification" role="status" hidden></p>
 <p id="configSaved" role="status" hidden>模型配置已保存</p>
 <div class="controls projectbar">
@@ -69,7 +71,37 @@
 </dialog>
 <dialog id="preferences" aria-labelledby="preferencesTitle">
  <form id="desktopForm">
-  <div class="controls"><h2 id="preferencesTitle">桌面设置</h2><button type="button" id="closePreferences">关闭</button></div>
+  <div class="controls"><h2 id="preferencesTitle">桌面设置</h2>
+   <div id="prefTabs" role="group" aria-label="设置分类">
+    <button type="button" id="generalTab" aria-pressed="true">常规</button>
+    <button type="button" id="paceTab" aria-pressed="false">采集频率</button>
+   </div>
+   <button type="button" id="closePreferences">关闭</button>
+  </div>
+  <section id="pacePanel" hidden>
+   <div class="controls"><h3>笔记间隔</h3><button id="resetPace" type="button">恢复默认频率</button></div>
+   <small>手动采集和定时巡查共用。每篇处理完后，在以下范围内随机等待。</small>
+   <div class="paceGrid">
+    <label>最短等待（秒）<input id="minSeconds" type="number" required min="1" max="3600" step="1"></label>
+    <label>最长等待（秒）<input id="maxSeconds" type="number" required min="1" max="3600" step="1"></label>
+   </div>
+   <h3>采集上限与批间休息</h3>
+   <div class="paceGrid">
+    <label>最近 60 分钟上限（篇）<input id="hourly" type="number" required min="1" max="10000" step="1"></label>
+    <label>每日上限（篇）<input id="daily" type="number" required min="1" max="100000" step="1"></label>
+    <label>每批篇数<input id="batchSize" type="number" required min="1" max="1000" step="1"></label>
+    <label>每批额外休息（秒）<input id="restSeconds" type="number" required min="0" max="86400" step="1"></label>
+   </div>
+   <small>每开始读取一篇计一次，翻页和同一次读取中的重试不另计。每日额度按北京时间零点重置。额外休息填 0 可关闭。</small>
+   <h3>临时网络故障</h3>
+   <div class="paceGrid retries">
+    <label>最多重试（次）<input id="retries" type="number" required min="0" max="3" step="1"></label>
+    <label>最短等待（秒）<input id="retryMinSeconds" type="number" required min="1" max="3600" step="1"></label>
+    <label>最长等待（秒）<input id="retryMaxSeconds" type="number" required min="1" max="3600" step="1"></label>
+   </div>
+   <small>仅对断网或无响应的超时随机等待后重试，填 0 次可关闭。访问被拒或要求验证时，暂停并提醒。</small>
+   <div id="paceUsage" aria-label="本机采集用量"></div>
+  </section>
   <section>
    <div class="controls"><label for="channel">采集浏览器</label><select id="channel"></select></div>
    <small>每种浏览器都有独立的采集目录。首次使用时请登录小红书，不会读取日常浏览器资料。</small>

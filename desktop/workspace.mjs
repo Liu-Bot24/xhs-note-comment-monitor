@@ -113,6 +113,7 @@ export function workspace(dir,safeStorage){
           attempt_id TEXT PRIMARY KEY,item_id INTEGER NOT NULL REFERENCES items,attempt INTEGER NOT NULL,
           device_id TEXT NOT NULL,started_at TEXT NOT NULL,UNIQUE(item_id,attempt)
         ) STRICT;
+        CREATE INDEX IF NOT EXISTS desktop_attempt_times ON desktop_attempts(started_at);
         CREATE TABLE IF NOT EXISTS desktop_tasks(
           task_id TEXT PRIMARY KEY REFERENCES tasks,workspace_id TEXT NOT NULL,actor_id TEXT NOT NULL
         ) STRICT;`)

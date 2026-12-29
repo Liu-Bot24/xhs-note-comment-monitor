@@ -70,6 +70,12 @@ for(const browser of browsers){
   let current=await startDesktop(cfg)
   try{
     const {app,data}=current
+    const configPage=current.home+'/api/desktop/settings'
+    const settings=await (await fetch(configPage,{headers:current.headers})).json()
+    const saved=await fetch(configPage,{method:'POST',headers:{...current.headers,'Content-Type':'application/json'},
+      body:JSON.stringify({channel:settings.channel,background:true,autostart:false,native:false,feishu:false,
+        pacing:{...settings.pacing,minSeconds:1,maxSeconds:1}})})
+    assert.equal(saved.status,200)
     const task=data.store.create([url(one)+'?param=mock',url(two),url(three)],false)
     app.queue.submit()
     await until(()=>app.queue.status().hasCode)
@@ -83,6 +89,9 @@ for(const browser of browsers){
     assert.equal(items[1].request.http,406)
     assert.equal(items[1].root_count,1)
     assert.equal(items[2].state,'queued')
+    const firstTwo=data.store.sql('SELECT started_at FROM desktop_attempts ORDER BY rowid').all()
+    assert.equal(firstTwo.length,2)
+    assert.ok(Date.parse(firstTwo[1].started_at)-Date.parse(firstTwo[0].started_at)>=1000)
     assert.deepEqual(seen,[one,two])
     assert.equal(totalPages,0)
     assert.equal(lastStage,'replies')
@@ -94,7 +103,7 @@ for(const browser of browsers){
     assert.equal(current.app.queue.status().sessionRestored,true)
     assert.equal(opens,1)
     current.app.queue.resume()
-    await until(()=>!current.app.queue.status().busy)
+    await until(()=>current.data.store.task(task).state==='ok'&&!current.app.queue.status().busy)
     assert.equal(current.data.store.task(task).state,'ok')
     assert.deepEqual(seen,[one,two,two,three])
     assert.equal(authCount,1)
