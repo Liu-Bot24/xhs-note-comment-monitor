@@ -37,7 +37,7 @@
  </section>
  <section id="settings" hidden>
   <h1>模型配置</h1>
-  <p>选择模型服务支持的接口。保存不会调用模型，测试连接会使用一条测试文本。</p>
+  <p>选择模型服务支持的接口。保存不会调用模型，测试连接会使用一条测试文本。修改后的额度保存后生效。</p>
   <div class="layout">
    <form id="modelForm">
     <label>接口协议<select id="protocol"><option value="chat">Chat Completions</option><option value="responses">Responses API</option></select></label>
@@ -46,18 +46,27 @@
     <label>模型 ID<input type="text" id="model" maxlength="120" required placeholder="填写服务商提供的模型名称" autocomplete="off"></label>
     <label>API Key<input type="password" id="key" autocomplete="off" placeholder="本机免密模型可留空"></label>
     <small id="keyInfo"></small>
-    <label>每日调用上限（北京时间）<input type="number" id="cap" min="1" max="10000" value="50" required></label>
+    <label>每日模型请求上限（次）<input type="number" id="cap" min="1" max="10000" value="50" required></label>
+    <small>所有项目共用，北京时间零点重置。测试和失败请求也计入，巡查和关键词匹配不扣次数。</small>
+    <div id="batchOptions" hidden>
+     <div class="limits">
+      <label>每次最多评论数（条）<input type="number" id="batchSize" min="1" max="30" required value="1"></label>
+      <label>每日送审上限（条）<input type="number" id="commentCap" min="0" max="300000" required value="0"></label>
+     </div>
+     <small>每次 1 至 30 条。每日送审上限填 0 表示只限制请求次数。</small>
+     <div id="capacity" role="status"></div>
+    </div>
     <label class="check"><input type="checkbox" id="auto"> 对已启用巡查计划中的新增和修改评论自动执行模型判断</label>
     <div class="buttons"><button id="test" type="button">测试连接</button><button id="saveConfig" class="primary">保存并返回采集首页</button></div>
     <p role="status" id="testResult"></p>
    </form>
    <aside>
-    <h2>运行状态</h2>
+    <h2>当前生效的配置与用量</h2>
     <div id="health"></div>
     <div class="buttons"><button id="pause">暂停自动判断</button><button id="forget">清除密钥</button></div>
     <h2>发送哪些内容</h2>
-    <p>每条评论调用一次。发送本轮巡查规则、笔记标题和正文、评论原话、修改前的内容及上下级评论。只分析文字，不发送图片、账号凭据、作者昵称字段或笔记链接字段。</p>
-    <p>自动判断仅处理开启后新增的待判断评论。历史评论可在巡查结果页手动判断。接口失败后暂停，不自动重试。</p>
+    <p>同一篇笔记、同一巡查计划的评论可合并请求。发送本轮巡查规则、笔记标题和正文、评论原话、修改前的内容及上下级评论。只分析文字，不发送图片、账号凭据、作者昵称字段或笔记链接字段。</p>
+    <p>自动判断仅处理开启后的待判断评论。达到上限后，自动队列中的剩余评论留到次日继续。接口失败会暂停自动判断，不会自动重试。</p>
     <a href="/ai/">查看巡查结果 →</a>
    </aside>
   </div>

@@ -151,3 +151,122 @@ test('Responses 接口使用独立的路径和结构，并拒绝未完成输出'
   await assert.rejects(evaluate(state,'',entry,async()=>Response.json(body)),/结构化/)
  }
 })
+
+test('一批两条评论仅扣一次调用，乱序返回按编号写入并计入 Token',async t=>{
+ const {store,patrol,plan}=setup()
+ const ai=analysis(store,patrol,{request:async(url,req)=>{
+   const input=JSON.parse(JSON.parse(req.body).messages[1].content)
+   assert.equal(input.comments.length,2)
+   assert.equal(input.comments[1].直接回复对象,input.comments[0].目标评论)
+   assert.equal(input.笔记正文,'模拟正文')
+   assert.ok(!req.body.includes('不发送昵称'))
+   const results=[{...result,id:input.comments[0].id},{decision:'pass',reason:'无攻击',category:'正常',evidence:'',id:input.comments[1].id}]
+   return Response.json({usage:{prompt_tokens:58,completion_tokens:42,total_tokens:100},choices:[{message:{content:JSON.stringify({results:results.reverse()})}}]})
+ }})
+ t.after(async()=>{await ai.close();store.close()})
+ ai.configure({...config,batchSize:10,cap:1})
+ const p=plan('批量判断')
+ ai.tick()
+ await idle(ai)
+ const r=ai.report('base-'+p.plan_id)
+ assert.equal(r.counts.pending,0)
+ assert.equal(r.items[0].decision,'flag')
+ assert.equal(r.items[1].decision,'pass')
+ assert.equal(ai.status().used,1)
+ assert.equal(ai.status().submitted,2)
+ assert.equal(ai.status().judged,2)
+ assert.equal(ai.status().tokens,100)
+ assert.equal(ai.status().available,0)
+ assert.equal(patrol.alerts(0).length,1)
+})
+
+test('混入错误编号、重复编号、缺少结果或引用其他评论时整批拒绝，不重试',async t=>{
+ for(const bad of [[1,3],[1,1],[1],[1,2]]){
+   const {store,patrol,plan}=setup()
+   const ai=analysis(store,patrol,{request:async()=>response({results:bad.map(id=>({...result,id}))})})
+   t.after(async()=>{await ai.close();store.close()})
+   ai.configure({...config,batchSize:30})
+   const p=plan('检查侮辱')
+   ai.tick()
+   await idle(ai)
+   ai.tick()
+   assert.equal(ai.report('base-'+p.plan_id).counts.pending,2)
+   assert.equal(patrol.alerts(0).length,0)
+   assert.equal(ai.status().auto,false)
+   assert.equal(ai.status().failed,1)
+   assert.equal(ai.status().used,1)
+ }
+})
+
+test('每日送审上限独立于接口上限，测试只扣一次接口',async t=>{
+ const {store,patrol,plan}=setup()
+ const ai=analysis(store,patrol,{request:async()=>response({decision:'pass',category:'正常',reason:'未命中',evidence:''})})
+ t.after(async()=>{await ai.close();store.close()})
+ const options={...config,batchSize:5,commentCap:1}
+ ai.configure(options)
+ const p=plan('标准')
+ await ai.test(options)
+ ai.tick()
+ await idle(ai)
+ ai.tick()
+ assert.equal(ai.status().testCalls,1)
+ assert.equal(ai.status().submitted,1)
+ assert.equal(ai.status().used,2)
+ assert.equal(ai.status().available,3)
+ assert.equal(ai.report('base-'+p.plan_id).counts.pending,1)
+ assert.throws(()=>ai.manual({id:'base-'+p.plan_id,count:1,confirm:true}),/送审/)
+})
+
+test('50 篇各 20 条，同一篇每批 10 条，100 次完成 1000 条且不串篇',async t=>{
+ const store=openStore(':memory:')
+ const patrol=inspections(store,{submit(){},status:()=>({paused:false})})
+ const calls=[]
+ const ai=analysis(store,patrol,{request:async(url,req)=>{
+   assert.equal(url,config.url+'/responses')
+   const input=JSON.parse(JSON.parse(req.body).input)
+   calls.push(input.笔记标题)
+   assert.equal(input.comments.length,10)
+   assert.ok(input.comments.every(c=>c.目标评论.startsWith(input.笔记标题+'-')))
+   const results=input.comments.map(c=>({id:c.id,decision:'pass',reason:'正常表达',category:'正常',evidence:''}))
+   return Response.json({status:'completed',output_text:JSON.stringify({results}),usage:{input_tokens:120,output_tokens:180}})
+ }})
+ t.after(async()=>{await ai.close();store.close()})
+ const ids=Array.from({length:50},(_,i)=>String(i+1).padStart(24,'0'))
+ const task=store.create(ids.map(id=>'https://www.xiaohongshu.com/explore/'+id),false)
+ for(const item of store.task(task).items){
+   const title='模拟笔记'+item.ordinal
+   store.save(item,{id:item.expected_id,title,body:'正文',status:'ok',comments:Array.from({length:20},(_,n)=>({
+     id:'c'+n,text:title+'-'+n,replies:[]}))})
+   store.mark(item,'ok')
+ }
+ const p=patrol.create({projectIds:['default'],prompt:'测试用规则',slots:[1],includeExisting:true})
+ const run='base-'+p.plan_id
+ ai.configure({...config,protocol:'responses',batchSize:10,cap:100,auto:false})
+ const plan=ai.manual({id:run,count:1000},true)
+ assert.deepEqual(plan,{count:1000,calls:100})
+ assert.equal(ai.status().used,0)
+ ai.manual({id:run,count:1000,maxCalls:plan.calls,confirm:true})
+ await idle(ai)
+ assert.equal(calls.length,100)
+ assert.equal(new Set(calls).size,50)
+ assert.equal(ai.status().submitted,1000)
+ assert.equal(ai.status().judged,1000)
+ assert.equal(ai.status().tokens,30000)
+ assert.equal(ai.status().available,0)
+ assert.equal(ai.report(run).counts.pending,0)
+})
+
+test('升级旧版的设置和当天用量时保留单条请求模式及计数',async t=>{
+ const store=openStore(':memory:')
+ store.db.exec(`
+ CREATE TABLE ai_config(id INTEGER PRIMARY KEY,url TEXT,model TEXT,cap INTEGER,protocol TEXT);
+ INSERT INTO ai_config VALUES(1,'https://example.invalid/v1','fake',100,'chat');
+ CREATE TABLE ai_attempts(id INTEGER PRIMARY KEY,review_id INTEGER,model TEXT,day TEXT,at TEXT,state TEXT,error TEXT);
+ INSERT INTO ai_attempts VALUES(1,1,'fake',date('now','+8 hours'),'','done',NULL);
+ INSERT INTO ai_attempts VALUES(2,NULL,'fake',date('now','+8 hours'),'','failed',NULL);`)
+ const ai=analysis(store,inspections(store,null))
+ t.after(async()=>{await ai.close();store.close()})
+ const s=ai.status()
+ assert.deepEqual([s.cap,s.used,s.batchSize,s.testCalls,s.submitted,s.judged,s.failed,s.tokens],[100,2,1,1,1,1,1,null])
+ assert.equal(s.auto,false)
+})

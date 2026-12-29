@@ -68,7 +68,11 @@ aside{overflow-wrap:anywhere}
 aside p,#settings>p,#testResult{margin:10px 0 14px}
 aside h2{margin-bottom:12px}
 aside .buttons,form .buttons{margin:18px 0 24px}
-#health{white-space:pre-line;line-height:1.9}
+#health{white-space:pre-line;line-height:1.9;font-variant-numeric:tabular-nums}
+.limits{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.limits label{margin:0 0 4px;font-size:14px}
+#capacity{padding:10px 12px;background:var(--rose);border-radius:8px;color:#9b1431;margin-top:10px;font-size:14px}
+@media(max-width:450px){.limits{grid-template-columns:1fr}}
 [hidden]{display:none!important}
 @media(max-width:760px){main{padding:14px}.layout,.entry{grid-template-columns:1fr}.entry>.buttons{justify-content:flex-start}.entry,.note,.lead{padding:14px}.note{gap:6px}.note small{display:block;margin-left:0}h1{font-size:21px}#tabs button{font-size:13px;padding:6px 10px}#openOnly,#export{margin-left:0}#settings form,aside{padding:16px}}
 .entry a{font-size:14px;margin-right:6px;text-decoration:underline;text-underline-offset:4px}

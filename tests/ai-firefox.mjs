@@ -23,9 +23,10 @@ const primary=service(s,{direct:true,launch:async()=>({storageState:async()=>({}
 const base=await primary.listen()
 const ai=aiServer(openStore(file,{attach:true}),{home:base,request:async(url,req)=>{
   calls++
-  const text=JSON.parse(JSON.parse(req.body).messages[1].content).目标评论
-  const data=text.includes('笨蛋')?{category:'人身攻击',reason:'辱骂对方',evidence:'笨蛋',decision:'flag'}:
+  const input=JSON.parse(JSON.parse(req.body).messages[1].content)
+  const verdict=text=>text.includes('笨蛋')?{category:'人身攻击',reason:'辱骂对方',evidence:'笨蛋',decision:'flag'}:
       {category:'正常',reason:'正常表述',decision:'pass',evidence:''}
+  const data=input.comments?{results:input.comments.map(c=>({...verdict(c.目标评论),id:c.id})).reverse()}:verdict(input.目标评论)
   return Response.json({choices:[{message:{content:JSON.stringify(data)}}]})
 }})
 const report=await ai.listen()
@@ -69,6 +70,9 @@ try{
  await loc('setup').click()
  await loc('url').fill('http://127.0.0.1:18900/v1')
  await loc('model').fill('模拟模型')
+ await loc('batchSize').fill('10')
+ await loc('cap').fill('100')
+ assert.match(await loc('capacity').textContent(),/1,000/)
  await loc('test').click()
  await p.getByText(/测试成功/).waitFor()
  await p.screenshot({path:out+'/settings.png'})
@@ -79,7 +83,8 @@ try{
  await p.goto(report)
  await loc('analyze').click()
  await p.getByText('模型命中 1',{exact:true}).waitFor({timeout:12000})
- assert.equal(calls,3)
+ assert.equal(calls,2)
+ assert.equal(ai.ai.status().submitted,2)
  await p.getByText('模型命中 1',{exact:true}).click()
  await p.locator('.entry a').click()
  await p.locator('.focusComment.nested').waitFor()

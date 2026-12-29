@@ -19,17 +19,41 @@ function normalize(input){
   const protocol=input.protocol??'chat'
   if(!['chat','responses'].includes(protocol))throw new Problem('请选择支持的接口协议')
   const url=u.href.replace(/\/+$/,'').replace(/\/(?:chat\/completions|responses)$/,'')
-  return {url,model,cap:input.cap,protocol}
+  const batchSize=input.batchSize??1,commentCap=input.commentCap??0
+  if(!Number.isInteger(batchSize)||batchSize<1||batchSize>30)throw new Problem('每次请求的评论数应在 1 至 30 之间')
+  if(!Number.isInteger(commentCap)||commentCap<0||commentCap>300000)throw new Problem('每日送审评论上限应在 0 至 300000 之间')
+  return {url,model,cap:input.cap,protocol,batchSize,commentCap}
+}
+
+function comment(row){
+  return {类型:row.kind,主评论:row.kind==='reply'?row.root_content:undefined,
+    直接回复对象:row.parent_content,变更前:row.previous_content,已删除:!!row.deleted,目标评论:row.content??''}
+}
+function requestContext(rows){
+  const first=rows[0]
+  const common={笔记标题:first.title,笔记正文:first.body}
+  return rows.length===1?{...common,...comment(first)}:
+    {...common,comments:rows.map((row,i)=>({id:i+1,...comment(row)}))}
+}
+function tokens(usage){
+  const valid=n=>Number.isSafeInteger(n)&&n>=0
+  if(valid(usage?.total_tokens))return usage.total_tokens
+  const input=usage?.input_tokens??usage?.prompt_tokens,output=usage?.output_tokens??usage?.completion_tokens
+  return valid(input)&&valid(output)?input+output:null
 }
 
 export async function evaluate(config,key,row,request=fetch){
-  const text=row.content??''
-  const context={笔记标题:row.title,笔记正文:row.body,类型:row.kind,主评论:row.kind==='reply'?row.root_content:undefined,
-    直接回复对象:row.parent_content,变更前:row.previous_content,已删除:!!row.deleted,目标评论:text}
+  const results=await evaluateGroup(config,key,[row],request)
+  return results[0]
+}
+
+async function evaluateGroup(config,key,rows,request,onUsage=()=>{}){
+  const context=requestContext(rows)
   const headers={'Content-Type':'application/json'}
   if(key)headers.Authorization='Bearer '+key
   const responses=config.protocol==='responses'
-  const instructions=system+'\n判断标准：'+row.prompt
+  const format=rows.length===1?'':'这是批量任务。对 comments 数组中的每条目标评论分别判断。只返回 {"results":[{"id":1,"decision":"pass","category":"正常","reason":"简短依据","evidence":""}]} 格式的 JSON。id 必须原样使用输入的数字编号，每个编号仅出现一次。不要把上级评论或其他评论的文字当作目标证据。'
+  const instructions=system+'\n判断标准：'+rows[0].prompt+'\n'+format
   const input=JSON.stringify(context)
   const body=responses?{model:config.model,store:false,stream:false,instructions,input}:
     {model:config.model,stream:false,messages:[{role:'system',content:instructions},{role:'user',content:input}]}
@@ -45,6 +69,7 @@ export async function evaluate(config,key,row,request=fetch){
   let result
   try{
     const raw=await res.json()
+    onUsage(tokens(raw.usage))
     let content
     if(responses){
       if(raw.error||raw.incomplete_details||(raw.status&&raw.status!=='completed'))throw Error()
@@ -54,13 +79,42 @@ export async function evaluate(config,key,row,request=fetch){
     }else content=raw.choices[0].message.content
     const msg=content.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')
     result=JSON.parse(msg)
-    if(!['flag','pass','uncertain'].includes(result.decision)||typeof result.reason!=='string'||!result.reason.trim()||
-      result.reason.length>2000||typeof result.category!=='string'||!result.category.trim()||result.category.length>60||
-      key&&JSON.stringify(result).includes(key))throw Error()
+    if(!result||key&&JSON.stringify(result).includes(key))throw Error()
   }catch{throw new Problem('模型未返回有效的结构化结论，未写入判定',502)}
-  const evidence=typeof result.evidence==='string'&&text.includes(result.evidence)?result.evidence:''
-  if(result.decision==='flag'&&!evidence.trim())throw new Problem('标记缺少与原文一致的证据，未写入判定',502)
-  return {decision:result.decision,category:result.category.trim(),reason:result.reason.trim(),evidence}
+  const values=rows.length===1?[result]:result.results
+  if(!Array.isArray(values)||values.length!==rows.length)throw new Problem('返回数量与送审评论数不一致，整批保留待判断',502)
+  const outputs=new Map()
+  for(const value of values){
+    const index=rows.length===1?0:Number.isSafeInteger(value?.id)?value.id-1:-1
+    if(!rows[index]||outputs.has(index))throw new Problem('模型返回的评论编号重复或越界，整批保留待判断',502)
+    if(!['flag','pass','uncertain'].includes(value?.decision)||typeof value.reason!=='string'||!value.reason.trim()||
+      value.reason.length>2000||typeof value.category!=='string'||!value.category.trim()||value.category.length>60)
+      throw new Problem('模型未返回有效的结构化结论，未写入判定',502)
+    const text=rows[index].content??''
+    const evidence=typeof value.evidence==='string'&&text.includes(value.evidence)?value.evidence:''
+    if(value.decision==='flag'&&!evidence.trim())throw new Problem('标记缺少与原文一致的证据，未写入判定',502)
+    outputs.set(index,{decision:value.decision,category:value.category.trim(),reason:value.reason.trim(),evidence})
+  }
+  return rows.map((_,index)=>outputs.get(index))
+}
+
+// Never share note context between plans or captures. Split large input without dropping text.
+function groupRows(rows,size,maxCalls){
+  const batches=[]
+  let bytes=0
+  for(const row of rows){
+    const current=batches.at(-1)
+    const length=Buffer.byteLength(JSON.stringify(comment(row)))+24
+    if(!current||current.length>=size||bytes+length>48000||
+        current[0].plan_id!==row.plan_id||current[0].capture_id!==row.capture_id){
+      if(batches.length>=maxCalls)break
+      batches.push([])
+      bytes=Buffer.byteLength(JSON.stringify([row.prompt,row.title,row.body]))
+    }
+    batches.at(-1).push(row)
+    bytes+=length
+  }
+  return batches
 }
 
 export function analysis(store,patrol,{request=fetch,vault}={}){
@@ -90,7 +144,19 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
   if(!sql('PRAGMA table_info(ai_config)').all().some(c=>c.name==='protocol')){
     store.db.exec("ALTER TABLE ai_config ADD COLUMN protocol TEXT NOT NULL DEFAULT 'chat'")
   }
-  let conf=sql('SELECT url,model,cap,protocol FROM ai_config WHERE id=1').get()??{url:'',model:'',cap:50,protocol:'chat'}
+  const configCols=sql('PRAGMA table_info(ai_config)').all().map(c=>c.name)
+  if(!configCols.includes('batch_size'))store.db.exec('ALTER TABLE ai_config ADD COLUMN batch_size INTEGER NOT NULL DEFAULT 1')
+  if(!configCols.includes('comment_cap'))store.db.exec('ALTER TABLE ai_config ADD COLUMN comment_cap INTEGER NOT NULL DEFAULT 0')
+  const attemptCols=sql('PRAGMA table_info(ai_attempts)').all().map(c=>c.name)
+  if(!attemptCols.includes('review_count'))store.db.exec('ALTER TABLE ai_attempts ADD COLUMN review_count INTEGER')
+  if(!attemptCols.includes('tokens'))store.db.exec('ALTER TABLE ai_attempts ADD COLUMN tokens INTEGER')
+  store.db.exec(`CREATE TABLE IF NOT EXISTS ai_attempt_reviews(
+    attempt_id INTEGER NOT NULL REFERENCES ai_attempts,review_id INTEGER NOT NULL REFERENCES reviews,
+    PRIMARY KEY(attempt_id,review_id)
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS ai_by_review ON ai_attempt_reviews(review_id);`)
+  let conf=sql('SELECT url,model,cap,protocol,batch_size AS batchSize,comment_cap AS commentCap FROM ai_config WHERE id=1').get()??
+    {url:'',model:'',cap:50,protocol:'chat',batchSize:10,commentCap:0}
   let key='',ready=false,auto=false,after=0,running=null,lastError='',stopped=false
   const saved=sql('SELECT * FROM ai_runtime WHERE id=1').get()
   let encrypted=saved?.protected_key??null,locked=false
@@ -106,14 +172,22 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
       lastError='无法解密已保存的密钥。请检查服务账号，或重新输入密钥。原密文已保留，自动判断未启动。'
     }
   }
-  function used(){return sql('SELECT count(*) n FROM ai_attempts WHERE day=?').get(day()).n}
+  function usage(){
+    return sql(`SELECT count(*) used, count(*) FILTER (WHERE review_id IS NULL) testCalls,
+      count(*) FILTER (WHERE state IN ('failed','interrupted')) failed,
+      coalesce(sum(coalesce(review_count,review_id IS NOT NULL)),0) submitted,
+      coalesce(sum(coalesce(review_count,review_id IS NOT NULL)) FILTER (WHERE state='done'),0) judged,
+      sum(tokens) tokens,count(tokens) tokenReports FROM ai_attempts WHERE day=?`).get(day())
+  }
   function status(){
-    const count=used()
-    return {...conf,ready,hasKey:!!key,keyStored:!!encrypted,locked,auto,used:count,available:Math.max(0,conf.cap-count),busy:!!running,error:lastError}
+    const u=usage()
+    return {...conf,ready,hasKey:!!key,keyStored:!!encrypted,locked,auto,...u,
+      available:Math.max(0,conf.cap-u.used),commentsLeft:conf.commentCap?Math.max(0,conf.commentCap-u.submitted):null,
+      busy:!!running,error:lastError}
   }
   function configure(data){
     if(running)throw new Problem('模型判断中，请等待当前请求完成',409)
-    const next=normalize(data)
+    const next=normalize({...data,batchSize:data.batchSize??(ready||conf.model?conf.batchSize:1),commentCap:data.commentCap??conf.commentCap})
     if(typeof data.key!=='string'||data.key.length>8192||/[\r\n]/.test(data.key))throw new Problem('密钥格式无效')
     if(next.url!==conf.url&&key&&!data.key.trim())throw new Problem('接口地址变更后，需重新填写密钥或先清除旧密钥')
     if(data.auto===true&&data.confirm!==true)throw new Problem('请确认自动判断范围')
@@ -134,7 +208,8 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
     const nextAuto=data.auto===true
     const cursor=transaction(()=>{
       const nextAfter=nextAuto&&(!auto||changed)?sql('SELECT coalesce(max(review_id),0) n FROM reviews').get().n:after
-      sql('INSERT OR REPLACE INTO ai_config(id,url,model,cap,protocol) VALUES(1,?,?,?,?)').run(next.url,next.model,next.cap,next.protocol)
+      sql('INSERT OR REPLACE INTO ai_config(id,url,model,cap,protocol,batch_size,comment_cap) VALUES(1,?,?,?,?,?,?)')
+        .run(next.url,next.model,next.cap,next.protocol,next.batchSize,next.commentCap)
       sql('INSERT OR REPLACE INTO ai_runtime VALUES(1,?,1,?,?,?)').run(protectedKey,Number(nextAuto),nextAfter,Number(!!nextKey))
       return nextAfter
     })
@@ -238,31 +313,44 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
     sql('INSERT INTO ai_output(review_id,resolution) VALUES(?,?) ON CONFLICT(review_id) DO UPDATE SET resolution=excluded.resolution').run(id,resolution)
     return {id,resolution}
   }
-  function claim(id,model,cap){
+  function claim(rows,config){
+    const ids=rows.map(r=>r.review_id).filter(id=>id!=null)
     return transaction(()=>{
-      if(used()>=cap)throw new Problem('今日调用次数已达上限',409)
-      if(id&&!sql('SELECT 1 FROM reviews WHERE review_id=? AND decision IS NULL').get(id))throw new Problem('该评论已有模型判断结果',409)
-      const r=sql("INSERT OR IGNORE INTO ai_attempts(review_id,model,day,at,state) VALUES(?,?,?,?,'working')").run(id,model,day(),now())
+      const u=usage()
+      if(u.used>=config.cap)throw new Problem('今日次数已用完',409)
+      if(ids.length&&config.commentCap&&u.submitted+ids.length>config.commentCap)
+        throw new Problem('今日送审评论数已达上限',409)
+      for(const id of ids){
+        if(!sql('SELECT 1 FROM reviews WHERE review_id=? AND decision IS NULL').get(id))throw new Problem('该评论已有模型判断结果',409)
+        if(sql(`SELECT 1 FROM ai_attempt_reviews v JOIN ai_attempts a ON a.id=v.attempt_id
+          WHERE a.state='working' AND v.review_id=?`).get(id))throw new Problem('已有模型请求，请勿重复提交',409)
+      }
+      const r=sql("INSERT OR IGNORE INTO ai_attempts(review_id,model,day,at,state,review_count) VALUES(?,?,?,?,'working',?)")
+        .run(ids[0]??null,config.model,day(),now(),ids.length)
       if(!r.changes)throw new Problem('已有模型请求，请勿重复提交',409)
+      for(const id of ids)sql('INSERT INTO ai_attempt_reviews VALUES(?,?)').run(r.lastInsertRowid,id)
       return r.lastInsertRowid
     })
   }
-  async function execute(row,config,secret){
-    const id=row.review_id??null
-    const attempt=claim(id,config.model,config.cap)
+  async function execute(rows,config,secret){
+    const attempt=claim(rows,config)
+    let spent=null
     try{
-      const output=await evaluate(config,secret,row,request)
+      const outputs=await evaluateGroup(config,secret,rows,request,value=>{spent=value})
       transaction(()=>{
-        if(id){
+        for(const [index,row] of rows.entries()){
+          const id=row.review_id
+          if(!id)continue
+          const output=outputs[index]
           patrol.decide(id,{...output,evaluator:config.model},true)
           sql('INSERT INTO ai_output(review_id,category,evidence) VALUES(?,?,?) ON CONFLICT(review_id) DO UPDATE SET category=excluded.category,evidence=excluded.evidence').run(id,output.category,output.evidence)
         }
-        sql("UPDATE ai_attempts SET state='done' WHERE id=?").run(attempt)
+        sql("UPDATE ai_attempts SET state='done',tokens=? WHERE id=?").run(spent,attempt)
       })
-      return output
+      return outputs[0]
     }catch(e){
       const error=e instanceof Problem?e:new Problem('巡查结果写入失败',500)
-      sql("UPDATE ai_attempts SET state='failed',error=? WHERE id=?").run(error.message,attempt)
+      sql("UPDATE ai_attempts SET state='failed',error=?,tokens=? WHERE id=?").run(error.message,spent,attempt)
       throw error
     }
   }
@@ -277,43 +365,59 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
     if(locked&&!data.key.trim())throw new Problem('无法恢复原密钥，请检查运行账号或重新填写密钥')
     const secret=data.key.trim()||(conf.url===config.url?key:'')
     config.cap=Math.min(conf.cap,config.cap)
-    return lock(()=>execute(testCase,config,secret))
+    return lock(()=>execute([testCase],config,secret))
   }
-  async function batch(ids,automatic){
+  function prepare(ids,maxCalls){
+    const {available,commentsLeft}=status()
+    if(!available)throw new Problem('今日次数已用完',409)
+    if(commentsLeft===0)throw new Problem('今日送审评论数已达上限',409)
+    const picked=[]
     for(const id of ids){
-      if(stopped||!ready||automatic&&!auto||used()>=conf.cap)break
       const row=patrol.reviews('pending',id-1,1)[0]
       if(row?.review_id!==id)continue
       row.prompt=policy(row.prompt).model
-      if(!row.prompt)continue
-      if(automatic&&!sql('SELECT 1 FROM plans WHERE plan_id=? AND enabled=1').get(row.plan_id))continue
+      if(row.prompt)picked.push(row)
+      if(picked.length===(commentsLeft??Infinity))break
+    }
+    return groupRows(picked,conf.batchSize,Math.min(maxCalls??available,available))
+  }
+  async function batch(groups,automatic){
+    for(const group of groups){
+      if(stopped||!ready||automatic&&!auto||!status().available)break
+      if(automatic&&!sql('SELECT 1 FROM plans WHERE plan_id=? AND enabled=1').get(group[0].plan_id))continue
       lastError=''
-      await execute(row,conf,key)
+      await execute(group,conf,key)
     }
   }
-  function start(ids,automatic=false){
-    if(!ids.length)throw new Problem('当前没有待模型判断的评论')
+  function summary(groups){return {count:groups.reduce((n,g)=>n+g.length,0),calls:groups.length}}
+  function start(groups,automatic=false){
+    if(!groups.length)throw new Problem('当前没有待模型判断的评论')
     if(!ready)throw new Problem('请先保存模型配置')
-    if(!status().available)throw new Problem('今日次数已用完',409)
-    lock(()=>batch(ids,automatic)).catch(e=>{
+    lock(()=>batch(groups,automatic)).catch(e=>{
       pause()
       lastError=e instanceof Problem?e.message:'处理失败，已暂停'
     })
-    return {started:true,count:ids.length}
+    return {started:true,...summary(groups)}
   }
-  function manual(data){
-    if(data.confirm!==true||!Number.isSafeInteger(data.count)||data.count<1||data.count>100)
-      throw new Problem('请确认本次模型判断数量，每次最多 100 条')
-    if(!status().available)throw new Problem('今日次数已用完',409)
+  function manual(data,preview=false){
+    if(!Number.isSafeInteger(data.count)||data.count<1||data.count>1000)
+      throw new Problem('每次可选择 1 至 1000 条待判断评论')
+    if(!preview&&data.confirm!==true)throw new Problem('请确认本次模型判断数量')
+    if(data.maxCalls!=null&&(!Number.isSafeInteger(data.maxCalls)||data.maxCalls<1))throw new Problem('请求次数无效')
     const pending=report(data.id).items.filter(i=>i.decision==='pending')
-    return start(pending.slice(0,Math.min(data.count,status().available)).map(i=>i.review_id))
+    const groups=prepare(pending.slice(0,data.count).map(i=>i.review_id),data.maxCalls)
+    if(preview)return summary(groups)
+    return start(groups)
   }
   function tick(){
     scan()
-    if(!auto||!ready||stopped||running||!status().available)return
+    if(!auto||!ready||stopped||running)return
+    const {available,commentsLeft}=status()
+    if(!available||commentsLeft===0)return
     const rows=sql(`SELECT review_id FROM reviews JOIN plans USING(plan_id) JOIN ai_keyword_scan USING(review_id)
-      WHERE has_model=1 AND decision IS NULL AND enabled=1 AND review_id>? ORDER BY review_id LIMIT 10`).all(after)
-    if(rows.length)start(rows.map(r=>r.review_id),true)
+      WHERE has_model=1 AND decision IS NULL AND enabled=1 AND review_id>? ORDER BY review_id LIMIT ?`)
+      .all(after,Math.min(10,available)*conf.batchSize)
+    if(rows.length)start(prepare(rows.map(r=>r.review_id),10),true)
   }
   return {status,configure,pause,test,runs,report,note,resolve,manual,tick,
     async close(){stopped=true;auto=false;await running?.catch(()=>{});key=''}}

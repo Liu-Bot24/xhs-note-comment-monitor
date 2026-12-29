@@ -64,6 +64,7 @@ export function aiServer(store,options={}){
         if(path==='/ai/api/test')return send(await ai.test(data))
         if(path==='/ai/api/pause')return send(ai.pause())
         if(path==='/ai/api/forget')return send(ai.pause(true))
+        if(path==='/ai/api/estimate')return send(ai.manual(data,true))
         if(path==='/ai/api/analyze')return send(ai.manual(data),202)
         if(path==='/ai/api/resolve')return send(ai.resolve(data.id,data.resolution))
       }

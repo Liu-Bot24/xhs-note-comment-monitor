@@ -103,12 +103,13 @@ function render(){
     if(r.complete<r.total)messages.push('有 '+(r.total-r.complete)+' 篇未完整采集，未读内容无法判断。')
     if(r.error)messages.push(r.error)
     if(!config?.ready&&pending)messages.push('有评论等待模型判断，请先完成模型配置。')
-    if(config?.ready&&pending&&config.available===0)messages.push('已达到今日调用上限，待判断评论已保留。')
+    if(config?.ready&&pending&&config.available===0)messages.push('今日模型请求次数已用完，待判断评论已保留。')
+    if(config?.ready&&pending&&config.commentsLeft===0)messages.push('今日评论送审额度已用完，待判断评论已保留。')
     notice(messages.join('　'))
   }
   $('actions').hidden=!pending
-  $('analyze').disabled=!config?.ready||config?.busy||config?.available<1
-  $('remaining').textContent=config?.busy?'模型判断中，完成后自动刷新':config?'今日还可调用 '+config.available+' 次':''
+  $('analyze').disabled=!config?.ready||config?.busy||config?.available<1||config?.commentsLeft===0
+  $('remaining').textContent=config?.busy?'模型判断中，完成后自动刷新':config?'今日还可请求 '+config.available+' 次'+(config.commentsLeft!=null?' · 可送审 '+config.commentsLeft+' 条':''):''
   $('tabs').replaceChildren()
   for(const key of ['all',...(r.prompt?['flag']:[]),...(r.groups.length?['keyword']:[]),...(r.prompt?['uncertain','pending','pass']:[])]){
     const b=el($('tabs'),'button',labels[key]+' '+fmt(r.counts[key]))
@@ -238,8 +239,14 @@ async function locate(){
   if(hit)hit.scrollIntoView({block:'center'})
 }
 window.addEventListener('hashchange',locate)
+function capacity(){
+  const cap=Number($('cap').value),size=Number($('batchSize').value),limit=Number($('commentCap').value)
+  $('capacity').textContent=$('cap').validity.valid&&$('batchSize').validity.valid&&$('commentCap').validity.valid?
+    '每天 '+fmt(cap)+' 次请求，理论上最多送审 '+fmt(Math.min(cap*size,limit||Infinity))+' 条。不同笔记分开发送，长评论会拆批，实际条数可能更少。':'请检查额度设置'
+}
+for(const id of ['cap','batchSize','commentCap'])$(id).oninput=capacity
 function configInput(){
-  return {protocol:$('protocol').value,url:$('url').value.trim(),model:$('model').value.trim(),cap:Number($('cap').value),key:$('key').value,auto:$('auto').checked}
+  return {protocol:$('protocol').value,url:$('url').value.trim(),model:$('model').value.trim(),cap:Number($('cap').value),batchSize:Number($('batchSize').value),commentCap:Number($('commentCap').value),key:$('key').value,auto:$('auto').checked}
 }
 async function health(fill=false){
   config=await api('status')
@@ -249,6 +256,10 @@ async function health(fill=false){
     $('url').value=config.url
     $('model').value=config.model
     $('cap').value=config.cap
+    $('batchOptions').hidden=config.batchSize==null
+    $('batchSize').value=config.batchSize??1
+    $('commentCap').value=config.commentCap??0
+    capacity()
     $('auto').checked=config.auto
     $('key').value=''
     $('testResult').textContent=''
@@ -258,14 +269,19 @@ async function health(fill=false){
   $('key').placeholder=config.hasKey?'已保存，留空沿用':'本机免密模型可留空'
   $('health').textContent=[config.model?'模型　'+config.model:'未配置模型',
     config.busy?'模型判断中':config.ready?'已保存配置':'尚未启用',
-    '自动判断　'+(config.auto?'已开启':'已关闭'),'今日调用　'+config.used+' / '+config.cap,config.error].filter(Boolean).join('\n')
+    '自动判断　'+(config.auto?'已开启':'已关闭'),
+    '今日模型请求　'+config.used+' / '+config.cap+' 次',
+    config.batchSize!=null?'其中测试 '+config.testCalls+' 次，失败或中断 '+config.failed+' 次':'',
+    config.batchSize!=null?'今日送审　'+config.submitted+(config.commentCap?' / '+config.commentCap:'')+' 条，已判断 '+config.judged+' 条':'',
+    config.batchSize!=null?'今日 Token　'+(config.tokens==null?(config.used?'服务商未返回':'尚无调用'):fmt(config.tokens)+'（'+config.tokenReports+' 次有记录）'):'',
+    config.error].filter(Boolean).join('\n')
   $('pause').disabled=!config.auto
   $('forget').disabled=!config.keyStored&&!config.locked&&!config.ready
 }
 $('modelForm').onsubmit=async event=>{
   event.preventDefault()
   const data=configInput()
-  if(data.auto&&!confirm('启用自动判断？仅对已启用巡查计划中的新增和修改评论逐条调用模型。每日最多 '+data.cap+' 次，可能产生费用。'))return
+  if(data.auto&&!confirm('启用自动判断？仅对已启用巡查计划中的新增和修改评论调用模型。每日最多 '+data.cap+' 次请求，每次最多 '+data.batchSize+' 条评论，可能产生费用。'))return
   const save=$('saveConfig')
   save.disabled=true
   $('testResult').textContent='正在保存…'
@@ -274,6 +290,7 @@ $('modelForm').onsubmit=async event=>{
     const actual=await api('status')
     if(!actual.ready||!saved.ready||actual.model!==data.model||actual.url!==saved.url||
        (actual.protocol||'chat')!==data.protocol||actual.cap!==data.cap||actual.auto!==data.auto||
+       (actual.batchSize!=null&&(data.batchSize!==actual.batchSize||data.commentCap!==actual.commentCap))||
        (data.key&&(!actual.hasKey||!actual.keyStored)))throw Error('模型配置未能核对，请检查后重试。')
     $('key').value=''
     location.replace($('home').href+'#model-saved')
@@ -292,8 +309,10 @@ $('test').onclick=async()=>{
   $('test').disabled=true
   $('testResult').textContent='正在测试…'
   try{
-    const result=await api('test',{...configInput(),confirm:true})
-    $('testResult').textContent='测试成功 · '+result.category+' · '+result.reason+'。配置尚需手动保存。'
+    const draft=configInput()
+    const result=await api('test',{...draft,confirm:true})
+    const saved=config.ready&&!draft.key&&['model','url','protocol','cap','auto','batchSize','commentCap'].every(k=>config[k]===draft[k])
+    $('testResult').textContent='测试成功 · '+result.category+' · '+result.reason+(saved?'':'　如需应用当前输入，请保存配置。')
   }catch(e){$('testResult').textContent=e.message}
   finally{$('test').disabled=false;await health()}
 }
@@ -302,7 +321,7 @@ async function loadReport(force=false){
   if(!id)return
   const r=await api('report?id='+encodeURIComponent(id))
   if(id!==$('run').value)return
-  const sig=JSON.stringify([r.counts,r.complete,r.error,config.busy,config.available,config.ready,r.items.map(x=>x.resolution)])
+  const sig=JSON.stringify([r.counts,r.complete,r.error,config.busy,config.available,config.commentsLeft,config.batchSize,config.ready,r.items.map(x=>x.resolution)])
   if(!force&&report?.id===id&&snapshot===sig)return
   snapshot=sig
   if(report?.id!==id){
@@ -337,12 +356,19 @@ $('run').onchange=async()=>{
   await loadReport(true)
 }
 $('analyze').onclick=async()=>{
-  const max=Math.min(100,config.available,report.counts.pending)
-  const count=Number(prompt('输入本次要发送给 '+config.model+' 的评论数量。每条调用一次，最多 '+max+' 条，可能计费。',Math.min(1,max)))
+  const batchSize=config.batchSize??1
+  const max=Math.min(config.batchSize?1000:100,config.available*batchSize,config.commentsLeft??Infinity,report.counts.pending)
+  const count=Number(prompt('选择本轮要提交的待判断评论数，最多 '+max+' 条。下一步核对请求次数。',Math.min(batchSize,max)))
   if(!count)return
   if(!Number.isSafeInteger(count)||count<1||count>max)return notice('请输入 1 至 '+max+' 的整数。')
   $('analyze').disabled=true
-  try{await api('analyze',{id:report.id,count,confirm:true})}
+  try{
+    const id=report.id
+    const cost=config.batchSize?await api('estimate',{id,count}):{count,calls:count}
+    if(!cost.count)return notice('当前没有可送审的评论。')
+    if(!confirm('向 '+config.model+' 发送 '+cost.count+' 条评论，最多调用 '+cost.calls+' 次模型接口，可能产生费用。继续吗？'))return
+    await api('analyze',{id,count:cost.count,maxCalls:cost.calls,confirm:true})
+  }
   finally{await health();await loadReport(true)}
 }
 {
