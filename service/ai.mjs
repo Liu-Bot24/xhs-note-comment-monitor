@@ -154,7 +154,8 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
     attempt_id INTEGER NOT NULL REFERENCES ai_attempts,review_id INTEGER NOT NULL REFERENCES reviews,
     PRIMARY KEY(attempt_id,review_id)
   ) STRICT;
-  CREATE INDEX IF NOT EXISTS ai_by_review ON ai_attempt_reviews(review_id);`)
+  CREATE INDEX IF NOT EXISTS ai_by_review ON ai_attempt_reviews(review_id);
+  CREATE INDEX IF NOT EXISTS keyword_results ON ai_keyword_scan(review_id) WHERE hits<>'[]';`)
   let conf=sql('SELECT url,model,cap,protocol,batch_size AS batchSize,comment_cap AS commentCap FROM ai_config WHERE id=1').get()??
     {url:'',model:'',cap:50,protocol:'chat',batchSize:10,commentCap:0}
   let key='',ready=false,auto=false,after=0,running=null,lastError='',stopped=false

@@ -6,7 +6,8 @@ import {aiServer} from '../service/ai-server.mjs'
 import {mkdirSync,mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-const out='output/playwright/ai'
+const useChrome=process.argv.includes('--chrome')
+const out=useChrome?'output/desktop-build/ai':'output/playwright/ai'
 mkdirSync(out,{recursive:true})
 const file=join(mkdtempSync(join(tmpdir(),'xhs-local-demo-')),'fixture.sqlite')
 const s=openStore(file)
@@ -30,11 +31,13 @@ const ai=aiServer(openStore(file,{attach:true}),{home:base,request:async(url,req
   return Response.json({choices:[{message:{content:JSON.stringify(data)}}]})
 }})
 const report=await ai.listen()
-const ctx=await launchSession(),p=await ctx.newPage()
+const ctx=useChrome?await (await (await import('playwright-core')).chromium.launch({channel:'chrome',headless:true})).newContext():await launchSession()
+const p=await ctx.newPage()
+await p.route('**/*',r=>[base,new URL(report).origin].includes(new URL(r.request().url()).origin)?r.continue():r.abort())
 p.setDefaultTimeout(6000)
 const errors=[]
 p.on('pageerror',e=>errors.push(e.message))
-p.on('dialog',d=>d.accept(d.type()==='prompt'?'2':undefined))
+p.on('dialog',d=>d.accept())
 const loc=id=>p.locator('#'+id)
 try{
  await p.goto(base)
@@ -82,6 +85,9 @@ try{
  await p.waitForFunction(id=>document.getElementById('project').value===id,project.project_id)
  await p.goto(report)
  await loc('analyze').click()
+ await loc('manualCount').fill('2')
+ await loc('manualSubmit').click()
+ await p.getByRole('button',{name:'确认送审'}).click()
  await p.getByText('模型命中 1',{exact:true}).waitFor({timeout:12000})
  assert.equal(calls,2)
  assert.equal(ai.ai.status().submitted,2)

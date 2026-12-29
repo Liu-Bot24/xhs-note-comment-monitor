@@ -26,8 +26,12 @@ function fingerprint(c){
   return createHash('sha256').update(JSON.stringify([c.content,c.root_id,c.parent_id,c.deleted,keys])).digest('hex')
 }
 
-export function inspections(store,queue,clock=()=>new Date()){
+export function inspections(store,queue,clock=()=>new Date(),{catchUp=false}={}){
   const {sql,transaction}=store
+  if(catchUp)store.db.exec(`CREATE TABLE IF NOT EXISTS patrol_gaps(
+    plan_id TEXT PRIMARY KEY REFERENCES plans,missed_at TEXT NOT NULL,noticed_at TEXT NOT NULL,
+    catchup_task TEXT REFERENCES tasks
+  ) STRICT;`)
   const now=()=>clock().toISOString()
   function grouped(rows){
     const notes=new Map()
@@ -53,6 +57,7 @@ export function inspections(store,queue,clock=()=>new Date()){
     p.projects=sql('SELECT p.project_id,p.name FROM plan_projects m JOIN projects p USING(project_id) WHERE plan_id=? ORDER BY m.rowid').all(id)
     p.projectIds=p.projects.map(j=>j.project_id)
     p.project=p.projects.map(j=>j.name).join('、')
+    if(catchUp)p.gap=sql('SELECT missed_at,noticed_at,catchup_task FROM patrol_gaps WHERE plan_id=?').get(id)??null
     const selected=p.whole?sources(p.projects):sql(`SELECT s.item_id,n.note_id,n.title,n.capture_id,p.project_id,j.name AS project
       FROM scope_sources s JOIN latest n USING(item_id) JOIN project_tasks p USING(task_id)
       JOIN projects j USING(project_id) WHERE plan_id=? ORDER BY s.item_id`).all(id)
@@ -121,6 +126,7 @@ export function inspections(store,queue,clock=()=>new Date()){
       }
     }else{
       sql('DELETE FROM reservations WHERE plan_id=?').run(id)
+      if(catchUp)sql('DELETE FROM patrol_gaps WHERE plan_id=? AND catchup_task IS NULL').run(id)
       sql("UPDATE runs SET deadline=? WHERE plan_id=? AND finished_at IS NULL AND deadline IS NOT NULL").run(now(),id)
     }
     sql('UPDATE plans SET enabled=?,next_at=? WHERE plan_id=?').run(Number(enabled),enabled?nextTime(p,clock(),true):null,id)
@@ -145,9 +151,14 @@ export function inspections(store,queue,clock=()=>new Date()){
       for(const [index,i] of p.items.entries()){
         const inserted=sql(`INSERT INTO items(task_id,ordinal,share_url,expected_id,state,updated_at)
           SELECT ?,?,share_url,?,'queued',? FROM items WHERE item_id=?`).run(task,index+1,i.note_id,at,i.item_id)
+        store.entries?.inherit(inserted.lastInsertRowid,i.item_id)
         for(const project of i.projects)sql('INSERT INTO run_item_projects VALUES(?,?)').run(inserted.lastInsertRowid,project.project_id)
       }
       if(p.enabled&&deadline)sql('UPDATE plans SET next_at=? WHERE plan_id=?').run(nextTime(p,clock()),id)
+      if(catchUp&&p.gap&&!p.gap.catchup_task){
+        sql('UPDATE patrol_gaps SET catchup_task=? WHERE plan_id=?').run(task,id)
+        store.event('catchup_started',task)
+      }
     })
     queue.submit()
     return task
@@ -171,14 +182,31 @@ export function inspections(store,queue,clock=()=>new Date()){
       })
     }
     if(queue.status().paused)return
-    for(const p of sql('SELECT plan_id FROM plans WHERE enabled=1 AND next_at<=?').all(now())){
+    for(const p of sql('SELECT plan_id,next_at FROM plans WHERE enabled=1 AND next_at<=?').all(now())){
       const current=plan(p.plan_id)
       if(current.active)continue
       const time=clock()
       const window=windows(current.slots,midnight(time)).find(w=>w.start<=time&&time<w.end)
+      if(catchUp&&(!window||new Date(p.next_at).getTime()<window.start)){
+        sql(`INSERT INTO patrol_gaps VALUES(?,?,?,NULL) ON CONFLICT(plan_id) DO UPDATE SET
+          missed_at=excluded.missed_at,noticed_at=excluded.noticed_at,catchup_task=NULL WHERE catchup_task IS NOT NULL`)
+          .run(p.plan_id,p.next_at,now())
+      }
       if(window)run(p.plan_id,new Date(window.end).toISOString())
       else sql('UPDATE plans SET next_at=? WHERE plan_id=?').run(nextTime(current,time),p.plan_id)
     }
+    if(catchUp)fillGap()
+  }
+  function fillGap(){
+    if(sql('SELECT 1 FROM runs WHERE finished_at IS NULL').get())return
+    const missed=sql(`SELECT g.plan_id FROM patrol_gaps g JOIN plans p USING(plan_id)
+      WHERE p.enabled=1 AND g.catchup_task IS NULL ORDER BY g.missed_at,g.plan_id LIMIT 1`).get()
+    if(!missed)return
+    const time=clock(),start=midnight(time),slot=Math.floor((time.getTime()-start)/quarter)
+    const reserved=sql('SELECT slot FROM reservations WHERE slot>=? ORDER BY slot LIMIT 1').get(slot)
+    if(reserved?.slot===slot)return
+    // Coalesce any number of missed windows into a single read of current data.
+    run(missed.plan_id,new Date(start+(reserved?.slot??96)*quarter).toISOString())
   }
   function reviewProjects(row){
     const projects=sql(`SELECT DISTINCT p.project_id,p.name FROM notes n

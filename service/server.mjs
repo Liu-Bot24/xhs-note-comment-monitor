@@ -13,6 +13,7 @@ import {client,publish} from './tencent.mjs'
 
 const files=new Map([['/',['index.html','text/html']],['/main.js',['main.js','text/javascript']],['/main.css',['main.css','text/css']]])
 files.set('/imports.js',['imports.js','text/javascript'])
+files.set('/desktop.js',['desktop.js','text/javascript'])
 files.set('/zip.js',['../../node_modules/fflate/umd/index.js','text/javascript'])
 files.set('/assist/',['assist.html','text/html'])
 files.set('/assist/main.css',['main.css','text/css'])
@@ -48,7 +49,7 @@ export function service(store,options={}){
   if(team&&(team.protocol!=='https:'||team.hostname===assist.host||team.host===assist.host||team.origin+'/'!==team.href))
     throw new Problem('团队入口须使用与补登录页不同的 HTTPS 站点')
   const queue=worker(store,{...options,assist,storage})
-  const patrol=inspections(store,queue,options.clock)
+  const patrol=inspections(store,queue,options.clock,{catchUp:!!options.desktop})
   let timer,tickError=false
   const server=createServer({requestTimeout:30000},async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
@@ -57,6 +58,7 @@ export function service(store,options={}){
     res.setHeader('Cross-Origin-Resource-Policy','same-origin')
     res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
     try{
+      if(options.authorize&&!options.authorize(req))throw new Problem('请通过桌面应用访问。',403)
       const host=req.headers.host
       const u=new URL(req.url,'http://localhost')
       const path=u.pathname
@@ -71,9 +73,16 @@ export function service(store,options={}){
       if(!get&&!post)throw new Problem('不支持此操作',405)
       if(get&&files.has(path)){
         const [file,mime]=files.get(path)
-        return send(res,readFileSync(new URL('./public/'+file,import.meta.url)),200,mime+'; charset=utf-8')
+        let content=readFileSync(new URL('./public/'+file,import.meta.url))
+        if(options.desktop&&path==='/')content=content.toString('utf8')
+          .replaceAll('http://127.0.0.1:8796/ai/',options.desktop.results())
+          .replace('<body>','<body class="desktop">')
+        return send(res,content,200,mime+'; charset=utf-8')
       }
       const data=post?await body(req,path.startsWith('/api/import/')?8*1024*1024:262144):null
+      if(options.desktop&&path.startsWith('/api/desktop/')){
+        return send(res,await options.desktop.handle(path.slice(13),data,queue))
+      }
       if(get&&path==='/api/import/template.xlsx'){
         res.setHeader('Content-Disposition','attachment; filename="xhs-import.xlsx"')
         return send(res,importTemplate(),200,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -87,7 +96,8 @@ export function service(store,options={}){
       if(post&&path==='/api/import/tencent/sheets')return send(res,await sheets(data.url,docs.connect()))
       if(post&&path==='/api/import/tencent/rows')return send(res,await tencentRows(data.url,data.sheetId,docs.connect()))
       if(post&&path==='/assist/check')return send(res,assist.check(data,queue))
-      if(get&&path==='/api/status')return send(res,{...queue.status(),...docs.status(),tickError,imports:true,multiProject:true})
+      if(get&&path==='/api/status')return send(res,{...queue.status(),...docs.status(),tickError,imports:true,multiProject:true,
+        ...(options.desktop?{activity:options.desktop.activity()}: {})})
       if(post&&path==='/api/login')return send(res,queue.login(),202)
       if(post&&path==='/api/logout'){await queue.logout();return send(res,queue.status())}
       if(post&&path==='/api/resume'){queue.resume();return send(res,queue.status(),202)}
@@ -132,6 +142,7 @@ export function service(store,options={}){
         if(post&&m[2]==='project')return send(res,store.assign(task.task_id,data.projectId))
         if(get&&!m[2])return send(res,task)
         if(get&&m[2]==='data'){
+          if(options.desktop)res.setHeader('Content-Disposition','attachment; filename="xhs-'+task.task_id+'.json"')
           return send(res,{...task,items:task.items.map(i=>({...i,note:i.capture_id?store.detail(i.capture_id):null}))})
         }
         if(get&&m[2]==='excel'){
@@ -165,6 +176,7 @@ export function service(store,options={}){
       })
       store.recover()
       queue.recover()
+      if(options.desktop)patrol.tick()
       if(store.next()||store.sql("SELECT 1 FROM items WHERE state='waiting_login'").get())queue.submit()
       timer=setInterval(()=>{
         try{patrol.tick();tickError=false}

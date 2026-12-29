@@ -2,13 +2,14 @@ import {DatabaseSync} from 'node:sqlite'
 import {randomUUID,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {parseLinks,MAX_LINKS} from '../src/sources.js'
+import {privateEntries} from './entries.mjs'
 
 const now=()=>new Date().toISOString()
 export class Problem extends Error {
   constructor(message,status=400){super(message); this.status=status}
 }
 
-export function openStore(path,{attach=false}={}) {
+export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
   const db=new DatabaseSync(path)
   if(attach)db.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=3000;')
   else db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'))
@@ -26,6 +27,7 @@ export function openStore(path,{attach=false}={}) {
     }catch(e){db.exec('ROLLBACK');throw e}
   }
   const pendingLinks=new Map()
+  const entriesVault=linkVault?privateEntries({db,sql},linkVault):null
   function recover(){
     db.exec("UPDATE items SET state='queued',reason='interrupted' WHERE state='running';"+
       "UPDATE writes SET state='uncertain',reason='interrupted' WHERE state='writing';"+
@@ -80,7 +82,10 @@ export function openStore(path,{attach=false}={}) {
     for(const [index,l] of links.entries()){
       const row=sql("INSERT INTO items(task_id,ordinal,share_url,expected_id,state,updated_at) VALUES (?,?,?,?,'queued',?)")
         .run(task,index+1,l.publicURL,l.id??null,at)
-      if(l.publicURL!==l.url)entries.push([row.lastInsertRowid,l.url])
+      if(l.publicURL!==l.url){
+        if(entriesVault)entriesVault.save(row.lastInsertRowid,l.url)
+        else entries.push([row.lastInsertRowid,l.url])
+      }
     }
     return task
   }
@@ -143,8 +148,14 @@ export function openStore(path,{attach=false}={}) {
       ORDER BY r.deadline IS NULL,r.deadline,i.item_id LIMIT 1`).get(at)
   }
   function mark(item,state,reason=null) {
-    sql("UPDATE items SET state=?,reason=?,updated_at=?,attempts=attempts+(?='running') WHERE item_id=?")
-      .run(state,reason,now(),state,item.item_id)
+    function update(){
+      const time=now()
+      sql("UPDATE items SET state=?,reason=?,updated_at=?,attempts=attempts+(?='running') WHERE item_id=?")
+        .run(state,reason,time,state,item.item_id)
+      if(state==='running')onAttempt?.(sql,item,time)
+    }
+    if(onAttempt&&state==='running')transaction(update)
+    else update()
     if(!['running','waiting_login','blocked','queued'].includes(state))pendingLinks.delete(item.item_id)
   }
   function save(item,result,at=now()){
@@ -212,7 +223,8 @@ export function openStore(path,{attach=false}={}) {
     sql('INSERT INTO events(at,type,task_id) VALUES(?,?,?)').run(now(),type,task)
   }
   return {db,sql,task,create,importBatches,assign,recordRequest,projects,project,projectNotes,addProject,transaction,recover,detail,save,imageResult,next,mark,event,
-    link:item=>pendingLinks.get(item.item_id)??item.share_url,
+    entries:entriesVault,
+    link:item=>entriesVault?entriesVault.link(item):pendingLinks.get(item.item_id)??item.share_url,
     recent:(id=null)=>sql(`SELECT task_id FROM project_tasks WHERE ? IS NULL OR project_id=? OR task_id IN
         (SELECT r.task_id FROM runs r JOIN plan_projects m USING(plan_id) WHERE m.project_id=?)
         ORDER BY rowid DESC LIMIT 30`).all(id,id,id).map(r=>task(r.task_id)),

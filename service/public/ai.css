@@ -78,6 +78,9 @@ aside .buttons,form .buttons{margin:18px 0 24px}
 .entry a{font-size:14px;margin-right:6px;text-decoration:underline;text-underline-offset:4px}
 dialog{width:min(670px,95vw);max-height:85vh;padding:0;border:none;border-radius:16px;color:var(--ink);overflow:auto}
 dialog::backdrop{background:#15151a77}
+#manualDialog,#findDialog{width:min(430px,94vw)}
+#manualDialog .buttons,#findDialog .buttons{margin-bottom:0;justify-content:flex-end}
+#manualCost,#findError{margin-top:12px;color:#a61128;overflow-wrap:anywhere}
 dialog header{position:sticky;top:0;background:white;padding:14px 20px;margin:0;z-index:1}
 #detail{padding:20px;overflow-wrap:anywhere}
 #detail p{white-space:pre-wrap;margin:10px 0}

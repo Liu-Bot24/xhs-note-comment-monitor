@@ -6,7 +6,11 @@
 
 ![巡查结果示例，含双色关键词和模型标记的楼中楼](docs/images/report.png)
 
-## 启动
+## 桌面版
+
+Windows 和 macOS 桌面版在本机使用 Chrome 或 Edge 的独立采集目录，支持后台巡查、休眠后补采与系统及飞书提醒。请看[桌面版安装、迁移和更新说明](DESKTOP.md)。
+
+## 启动服务端
 
 需要 Node.js 22.13 或更新版本。Windows 还需 PowerShell 7。请在服务实际运行的机器上，用运行服务的账号进入项目目录。**Linux 需额外安装 Firefox 系统依赖**，容器内也需要安装。
 

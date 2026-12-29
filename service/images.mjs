@@ -9,12 +9,13 @@ function type(b) {
   if(['ftypavif','ftypavis'].includes(b.toString('ascii',4,12)))return 'image/avif'
 }
 
-export async function download(url,request=fetch,limit=maxFile){
+export async function download(url,request=fetch,limit=maxFile,signal){
   const safe=mediaURL(url)
   if(!safe||!/(^|\.)(xhscdn\.com|xiaohongshu\.com)$/.test(new URL(safe).hostname))
     return {state:'unsupported_host'}
   try{
-    const res=await request(safe,{redirect:'error',signal:AbortSignal.timeout(10000),
+    const timeout=AbortSignal.timeout(10000)
+    const res=await request(safe,{redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:{Referer:'https://www.xiaohongshu.com/'}})
     if(!res.ok||Number(res.headers.get('content-length'))>limit){
       await res.body?.cancel()
@@ -32,16 +33,25 @@ export async function download(url,request=fetch,limit=maxFile){
   }catch{return {state:'unavailable'}}
 }
 
-export async function archive(store,capture,request=fetch) {
+export async function archive(store,capture,request=fetch,signal) {
   let budget=maxNote
   const until=Date.now()+90000
   const rows=store.sql("SELECT * FROM images WHERE capture_id=? AND state='pending'").all(capture)
   for(const row of rows){
+    if(signal?.aborted){
+      store.sql("UPDATE images SET state='interrupted' WHERE capture_id=? AND state='pending'").run(capture)
+      break
+    }
+    const existing=store.sql("SELECT sha256 FROM images WHERE url=? AND state='saved' AND sha256 IS NOT NULL LIMIT 1").get(row.url)
+    if(existing){
+      store.sql("UPDATE images SET state='saved',sha256=? WHERE image_id=?").run(existing.sha256,row.image_id)
+      continue
+    }
     let result={state:'budget'}
     const variants=JSON.parse(row.details).variants??[row.url]
     for(const url of variants.slice(0,3)){
-      if(budget<=0||Date.now()>until)break
-      result=await download(url,request,Math.min(budget,maxFile))
+      if(budget<=0||Date.now()>until||signal?.aborted)break
+      result=await download(url,request,Math.min(budget,maxFile),signal)
       if(result.bytes){budget-=result.bytes.length;break}
       if(['http_429','http_403'].includes(result.state))break
     }

@@ -18,6 +18,7 @@
   <div class="toolbar">
    <label id="choose">巡查轮次 <select id="run"></select></label>
    <button id="export" hidden>下载巡查结果（JSON）</button>
+   <button id="findByRef" hidden>按编号定位</button>
   </div>
   <div id="empty" hidden><h1>尚无巡查结果</h1><p>请先在采集首页新建巡查计划。首次巡查后，这里会显示模型判断和关键词匹配的结果。</p><a href="http://127.0.0.1:8795/">返回采集首页</a>　<a href="/ai/?settings=1">模型配置</a></div>
   <div id="report" hidden>
@@ -71,6 +72,25 @@
    </aside>
   </div>
  </section>
+ <dialog id="manualDialog" aria-labelledby="manualTitle">
+  <form id="manualForm">
+   <h2 id="manualTitle">手动模型判断</h2>
+   <label for="manualCount">本次送审评论数（条）</label>
+   <input type="number" required min="1" step="1" id="manualCount">
+   <small id="manualLimit"></small>
+   <p id="manualCost" role="status"></p>
+   <div class="buttons"><button id="manualCancel" type="button">取消</button><button class="primary" id="manualSubmit">核对请求次数</button></div>
+  </form>
+ </dialog>
+ <dialog id="findDialog" aria-labelledby="findTitle">
+  <form id="findForm">
+   <h2 id="findTitle">按编号定位评论</h2>
+   <label for="findInput">巡查结果 JSON 中的 comment_ref</label>
+   <input id="findInput" required maxlength="100" placeholder="粘贴评论定位编号">
+   <p role="alert" id="findError"></p>
+   <div class="buttons"><button id="findCancel" type="button">取消</button><button class="primary">定位评论</button></div>
+  </form>
+ </dialog>
  <dialog id="thread">
   <header><strong id="detailType">评论定位</strong><button id="back">返回巡查结果</button></header>
   <div id="detail"></div>

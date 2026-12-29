@@ -43,9 +43,10 @@ function unixKey(create){
   }finally{closeSync(fd)}
 }
 
-export function modelVault({memory=false,purpose='model'}={}){
-  const win=process.platform==='win32'&&!memory
-  const ephemeral=memory?randomBytes(32):null
+export function modelVault({memory=false,purpose='model',managedKey}={}){
+  if(managedKey!==undefined&&(!Buffer.isBuffer(managedKey)||managedKey.length!==32))throw Error('Invalid managed key')
+  const win=process.platform==='win32'&&!memory&&!managedKey
+  const ephemeral=managedKey??(memory?randomBytes(32):null)
   const prefix=win?'dpapi1:':'gcm1:'
   const bind=url=>Buffer.from('xhs-note-export/'+purpose+'/v1\0'+url)
   function seal(key,url){

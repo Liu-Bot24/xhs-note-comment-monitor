@@ -1,6 +1,7 @@
 const $=id=>document.getElementById(id)
 const params=new URLSearchParams(location.search)
 const settings=params.has('settings')
+const desktop=document.body.classList.contains('desktop')
 document.title='小红书笔记采集与巡查 · '+(settings?'模型配置':'巡查结果')
 
 const fmt=n=>n.toLocaleString('zh-CN')
@@ -190,7 +191,7 @@ $('unhandled').onchange=render
 $('export').onclick=()=>{
   const downloadable={...report,items:report.items.map(row=>({...row,
     note_url:row.published_url,
-    comment_url:new URL('#comment-'+row.review_id,location.href).href}))}
+    ...(desktop?{comment_ref:report.id+'/'+row.review_id}:{comment_url:new URL('#comment-'+row.review_id,location.href).href})}))}
   const blob=new Blob([JSON.stringify(downloadable,null,2)],{type:'application/json'})
   const a=document.createElement('a')
   a.href=URL.createObjectURL(blob)
@@ -338,6 +339,7 @@ async function loadRuns(){
   const runs=(await api('runs')).filter(r=>!scope||r.plan_id===scope)
   $('empty').hidden=!!runs.length
   $('choose').hidden=!runs.length
+  $('findByRef').hidden=!desktop||!runs.length
   if(!runs.length){$('report').hidden=true;$('export').hidden=true;return}
   const select=$('run'),id=select.value||params.get('run')
   const names=runs.map(r=>[r.id,r.projects+' · '+(r.source==='baseline'?'首次巡查':'巡查')+' · '+new Date(r.at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})])
@@ -355,21 +357,71 @@ $('run').onchange=async()=>{
   history.replaceState(null,'','?run='+encodeURIComponent($('run').value))
   await loadReport(true)
 }
-$('analyze').onclick=async()=>{
+$('findByRef').onclick=()=>{
+  $('findInput').value=''
+  $('findError').textContent=''
+  $('findDialog').showModal()
+}
+$('findCancel').onclick=()=>$('findDialog').close()
+$('findForm').onsubmit=async event=>{
+  event.preventDefault()
+  const match=$('findInput').value.trim().match(/^((?:run|base)-[a-f0-9-]{36})\/(\d+)$/)
+  if(match){
+    try{
+      const data=await api('report?id='+match[1])
+      if(data.items.some(row=>String(row.review_id)===match[2])){
+        $('findDialog').close()
+        location.assign('/ai/?run='+match[1]+'#comment-'+match[2])
+        return
+      }
+    }catch{}
+  }
+  $('findError').textContent='未找到这条评论，请核对本机数据库和定位编号。'
+}
+let manual,estimate
+function resetCost(){
+  estimate=null
+  $('manualCost').textContent=''
+  $('manualSubmit').textContent='核对请求次数'
+}
+$('manualCount').oninput=resetCost
+$('manualCancel').onclick=()=>$('manualDialog').close()
+$('analyze').onclick=()=>{
   const batchSize=config.batchSize??1
   const max=Math.min(config.batchSize?1000:100,config.available*batchSize,config.commentsLeft??Infinity,report.counts.pending)
-  const count=Number(prompt('选择本轮要提交的待判断评论数，最多 '+max+' 条。下一步核对请求次数。',Math.min(batchSize,max)))
-  if(!count)return
-  if(!Number.isSafeInteger(count)||count<1||count>max)return notice('请输入 1 至 '+max+' 的整数。')
-  $('analyze').disabled=true
+  if(max<1)return notice('当前没有可送审的评论或今日额度已用完。')
+  manual={id:report.id,model:config.model,url:config.url,max}
+  resetCost()
+  $('manualCount').max=max
+  $('manualCount').value=Math.min(batchSize,max)
+  $('manualLimit').textContent='最多 '+max+' 条。核对请求次数不会调用模型。'
+  $('manualDialog').showModal()
+}
+$('manualForm').onsubmit=async event=>{
+  event.preventDefault()
+  const count=$('manualCount').valueAsNumber
+  if(!Number.isSafeInteger(count)||count<1||count>manual.max)return
+  $('manualSubmit').disabled=true
+  $('manualCount').disabled=true
+  const current=manual
   try{
-    const id=report.id
-    const cost=config.batchSize?await api('estimate',{id,count}):{count,calls:count}
-    if(!cost.count)return notice('当前没有可送审的评论。')
-    if(!confirm('向 '+config.model+' 发送 '+cost.count+' 条评论，最多调用 '+cost.calls+' 次模型接口，可能产生费用。继续吗？'))return
-    await api('analyze',{id,count:cost.count,maxCalls:cost.calls,confirm:true})
-  }
-  finally{await health();await loadReport(true)}
+    const {id,model,url}=current
+    if(report.id!==id||model!==config.model||url!==config.url)throw Error('配置或轮次已变化，请重新打开。')
+    if(!estimate||estimate.requested!==count){
+      const cost=config.batchSize?await api('estimate',{id,count}):{count,calls:count}
+      if(current!==manual||!$('manualDialog').open)return
+      if(!cost.count)throw Error('当前没有可送审的评论。')
+      estimate={...cost,requested:count}
+      $('manualCost').textContent='将向 '+model+' 发送 '+cost.count+' 条评论，最多调用 '+cost.calls+' 次模型接口，可能产生费用。'
+      $('manualSubmit').textContent='确认送审'
+      return
+    }
+    await api('analyze',{id,count:estimate.count,maxCalls:estimate.calls,confirm:true})
+    $('manualDialog').close()
+    await health()
+    await loadReport(true)
+  }catch(e){resetCost();$('manualCost').textContent=e.message}
+  finally{$('manualSubmit').disabled=false;$('manualCount').disabled=false}
 }
 {
   let updating=false

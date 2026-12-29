@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS images(
   FOREIGN KEY(capture_id,comment_id) REFERENCES comments(capture_id,comment_id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS by_owner ON images(capture_id,comment_id,ordinal);
+CREATE INDEX IF NOT EXISTS reusable_image ON images(url) WHERE state='saved' AND sha256 IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS events(
   event_id INTEGER PRIMARY KEY, at TEXT NOT NULL, type TEXT NOT NULL, task_id TEXT REFERENCES tasks

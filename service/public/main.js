@@ -1,5 +1,5 @@
 const el=id=>document.getElementById(id)
-const labels={deferred:'待下轮续采',ok:'采集完成',queued:'等待采集',running:'采集中',waiting_login:'等待扫码',blocked:'访问受限',failed:'采集失败',partial:'已部分采集'}
+const labels={deferred:'待下轮续采',ok:'采集完成',queued:'等待采集',running:'采集中',waiting_login:'等待扫码',blocked:'已暂停',failed:'采集失败',partial:'已部分采集'}
 const auth={
   starting:['正在获取二维码','请稍候'],waiting_scan:['请用小红书 App 扫码','在手机上确认登录'],
   signed_out:['尚未登录','登录后自动继续未完成的采集任务'],expired:['二维码已失效','请重新获取二维码'],
@@ -7,7 +7,7 @@ const auth={
   browser_error:['浏览器连接中断','请重试连接，原登录态已保留'],
   locked:['登录态无法恢复','请检查服务账号，原密文已保留']
 }
-let last='',version,first=true
+let last='',version,first=true,desktop
 function warn(message){
   el('warning').hidden=!message
   el('warning').textContent=message
@@ -64,7 +64,7 @@ function draw(tasks){
       const result=element(nav,'a','查看巡查结果')
       result.href=el('resultsLink').href+'?run=run-'+t.task_id
     }
-    link(nav,'查看采集数据（JSON）',path+'/data')
+    link(nav,desktop?'下载 JSON':'查看采集数据（JSON）',path+'/data')
     link(nav,'下载 Excel',path+'/excel')
     if(t.write?.url)link(nav,t.write.state==='done'?'打开腾讯文档 ↗':'核对腾讯文档 ↗',t.write.url)
     if(t.write?.state==='writing')element(nav,'span','写入中')
@@ -80,7 +80,7 @@ function draw(tasks){
     }
     const d=element(a,'details')
     d.id=t.task_id
-    d.open=opened.has(d.id)||(!last&&tasks.length===1)||(!!el('directMode')&&t.state==='blocked')
+    d.open=opened.has(d.id)||(!last&&tasks.length===1)||t.state==='blocked'
     const count=k=>t.items.reduce((n,i)=>n+(i[k]??0),0)
     const pics=t.source==='import'?'历史数据无图片字段':t.save_images?('配图 '+count('saved_images')+' / '+count('image_count')):('图片链接 '+count('image_count'))
     element(d,'summary',count('root_count')+' 主评论　'+count('reply_count')+' 楼中楼　'+pics)
@@ -90,15 +90,20 @@ function draw(tasks){
       const row=element(d,'div','','item')
       element(row,'span',i.ordinal+'. '+(i.title||i.share_url))
       const reasons={site_login_conflict:'小红书仍已登录，笔记访问受限',slot_end:'巡查时段已结束',unresolved_link:'短链解析失败',timeout:'请求超时',http_error:'站点返回错误',invalid_page:'评论页内容无效',redirect_denied:'站点重定向，已暂停',request_failed:'请求失败',incomplete:'数据不完整',stalled:'未取得更多评论',limit:'已达本轮读取上限',browser_closed:'浏览器连接中断',read_failed:'采集失败',navigation_failed:'页面加载失败',interrupted:'上次采集中断',blocked:'站点拒绝或要求验证',network_or_cors:'网络故障或跨域受限',session_unconfirmed:'未确认登录状态',api_declined:'接口未返回成功',count_mismatch:'总数与已读条数不同',login_required:'需要登录',id_mismatch:'笔记 ID 不匹配',cursor_missing:'缺少下一页游标',cursor_repeated:'分页没有进展'}
+      Object.assign(reasons,{unavailable:'笔记不可用或已删除',unexpected_navigation:'页面跳转到非预期站点',import_paused:'历史任务，请确认后恢复',network_offline:'网络已断开或连接超时',
+        link_locked:'无法恢复原分享入口，请更新链接',site_login_conflict:'已确认登录，但该笔记仍提示登录，请核对分享链接',
+        blocked:i.request?.verification?'请在采集浏览器中完成官方验证':i.request?.http===406?'请求被拒绝，未确认原因':'站点拒绝访问或要求验证'})
       element(row,'small',[t.projects?.length>1&&i.project,i.author,labels[i.state],reasons[i.reason]||i.reason,i.capture_id&&('主评论 '+i.root_count+' · 楼中楼 '+i.reply_count)].filter(Boolean).join('　'))
+      desktop?.relink(row,i)
       if(i.request){
         const m=i.request
         const stage={share:'短链',session:'登录检查',note:'笔记',comments:'评论',replies:'楼中楼'}
-        element(row,'small',[m.index&&('本页面第 '+m.index+' 篇'),stage[m.stage],m.http&&('HTTP '+m.http),m.code!=null&&('业务码 '+m.code),m.pages&&('主评论 '+m.pages.comments+' 次 · 楼中楼 '+m.pages.replies+' 次'),'详情页 '+m.detailPages+' 次',m.elapsedMs+' ms'].filter(Boolean).join('　'))
+        element(row,'small',[m.index&&('本页面第 '+m.index+' 篇'),m.channel&&sBrowser(m.channel)+' '+m.browser,stage[m.stage],m.http&&('HTTP '+m.http),m.code!=null&&('业务码 '+m.code),m.pages&&('主评论 '+m.pages.comments+' 次 · 楼中楼 '+m.pages.replies+' 次'),m.detailPages!=null&&'详情页 '+m.detailPages+' 次',m.elapsedMs!=null&&m.elapsedMs+' ms'].filter(Boolean).join('　'))
       }
     }
   }
 }
+const sBrowser=channel=>channel==='msedge'?'Edge':'Chrome'
 let lastPlans='',projectId=sessionStorage.getItem('xhsProject')||'default',scopeProject,multiProject=false,selection=new Set(),reserved=[],projectsKey=''
 const time=i=>String(Math.floor(i/4)).padStart(2,'0')+':'+String(i%4*15).padStart(2,'0')
 function periods(slots){
@@ -363,6 +368,10 @@ function showPlans(plans){
     showRule(info,p.prompt)
     const period='每天 '+periods(p.slots)+(p.owner?' · '+p.owner:'')
     element(info,'small',[period,p.items.length+' 篇',p.enabled?'已启用':'已暂停'].join('　'))
+    if(p.gap){
+      const when=new Date(p.gap.missed_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
+      element(info,'small','错过 '+when+' 的巡查 · '+(p.gap.catchup_task?'已安排补采，仅反映恢复时可见的内容':'等待空闲时段补采'),'alert')
+    }
     const nav=element(row,'nav')
     const results=element(nav,'a','查看巡查结果')
     results.href=el('resultsLink').href+'?plan='+encodeURIComponent(p.plan_id)
@@ -397,7 +406,8 @@ async function refresh(){
         projectsKey=''
       }})).catch(()=>{importer=null;warn('无法加载表格导入功能，请刷新重试')})
     }
-    if(first&&s.auth==='signed_out'&&!s.paused){s={...s,...await api('login',{})}}
+    if(s.desktop&&!desktop)desktop=(await import('/desktop.js')).setup({el,api,warn,refresh})
+    if(first&&!s.desktop&&s.auth==='signed_out'&&!s.paused){s={...s,...await api('login',{})}}
     first=false
     if(s.reader==='direct'&&!el('directMode')){
       const tag=document.createElement('p')
@@ -444,6 +454,7 @@ async function refresh(){
       el('code').src='/api/qr.png?v='+version
     }
     if(!s.hasCode){version=undefined;el('code').removeAttribute('src')}
+    desktop?.update(s)
     if(s.tickError)warn('巡查调度失败，请检查数据库状态')
     if(document.hidden)return
     const projects=await api('projects')

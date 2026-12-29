@@ -6,7 +6,7 @@ const date=v=>{
   return new Date((v<1e11?v*1000:Number(v))+8*3600000).toISOString().slice(0,19).replace('T',' ')
 }
 const pics=xs=>xs.map(x=>x.url).filter(Boolean).join('\n')
-const states={ok:'采集完成',partial:'已部分采集',failed:'采集失败',waiting_login:'等待扫码',blocked:'访问受限',deferred:'待下轮续采',queued:'等待采集',running:'采集中'}
+const states={ok:'采集完成',partial:'已部分采集',failed:'采集失败',waiting_login:'等待扫码',blocked:'已暂停',deferred:'待下轮续采',queued:'等待采集',running:'采集中'}
 export function tables(store,task){
   function* notes(){
     for(const i of task.items){

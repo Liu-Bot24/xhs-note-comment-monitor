@@ -55,7 +55,7 @@ async function checkPage(page,http){
   if(http>=400)throw new LoginError('login_http','navigation',http)
 }
 
-export async function getLoginQR(page,{dialogMs=20000}={}){
+export async function getLoginQR(page,{dialogMs=20000,acceptExisting=false}={}){
   let qrHttp,phase='navigation'
   const watch=response=>{
     const u=new URL(response.url())
@@ -74,6 +74,7 @@ export async function getLoginQR(page,{dialogMs=20000}={}){
     let clicked=false,found=false,seenImage=false
     while(Date.now()<deadline){
       await checkPage(page)
+      if(acceptExisting&&!await root.count()&&await page.locator('a[href*="/user/profile/"]').filter({hasText:/^我$/}).first().isVisible())return null
       if(qrHttp)throw new LoginError([403,406,429,461,471].includes(qrHttp)?'login_restricted':'qr_http','qr',qrHttp)
       if(await image.isVisible()){
         seenImage=true

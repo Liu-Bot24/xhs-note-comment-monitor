@@ -20,4 +20,5 @@ AGENTS.override.md
 __pycache__/
 *.py[cod]
 /data/
+/desktop/icon.png
 *.sqlite*

@@ -11,8 +11,14 @@
 <main>
 <header>
  <h1><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><rect x="3" y="3" width="25" height="9" rx="3"/><path d="M8 12v11q0 3 3 3h4M8 18h7m3 0h11m-11 8h8"/></svg>小红书笔记采集与巡查</h1>
- <nav id="serviceNav"><a id="resultsLink" href="http://127.0.0.1:8796/ai/">巡查结果</a><a id="configLink" href="http://127.0.0.1:8796/ai/?settings=1">模型配置</a><button id="docs">腾讯文档授权</button></nav>
+ <nav id="serviceNav"><a id="resultsLink" href="http://127.0.0.1:8796/ai/">巡查结果</a><a id="configLink" href="http://127.0.0.1:8796/ai/?settings=1">模型配置</a><button id="docs">腾讯文档授权</button><button id="desktopSettings" hidden>桌面设置</button></nav>
 </header>
+<section id="station" hidden aria-label="本机采集状态">
+ <div><span id="stationDot" aria-hidden="true"></span><strong id="stationName">本机采集</strong></div>
+ <span id="lastRead"></span><span id="nextRead"></span><span id="waiting"></span>
+ <button type="button" id="showBrowser">打开采集浏览器 ↗</button>
+</section>
+<p id="notification" role="status" hidden></p>
 <p id="configSaved" role="status" hidden>模型配置已保存</p>
 <div class="controls projectbar">
  <div><label for="project">项目</label> <select id="project" aria-label="选择项目"></select> <button id="newProject">新建项目</button></div>
@@ -20,6 +26,7 @@
 </div>
 <section class="editor">
  <aside>
+  <svg id="scanMark" viewBox="0 0 56 56" aria-hidden="true" hidden fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 18V9q0-3 3-3h9m20 0h9q3 0 3 3v9M6 38v9q0 3 3 3h9m20 0h9q3 0 3-3v-9"/><path d="M16 16h8v8h-8zm16 0h8v8h-8zM16 32h8v8h-8zm17 0v7h7m0-7v1"/></svg>
   <strong id="state" role="status">正在连接</strong>
   <img id="code" width="156" height="156" alt="小红书登录二维码" hidden>
   <span id="hint"></span>
@@ -58,6 +65,48 @@
   <input id="projectName" required maxlength="80">
   <div class="controls"><button type="button" id="cancelNew">取消</button><button class="primary">新建项目</button></div>
   <p id="projectError" class="alert"></p>
+ </form>
+</dialog>
+<dialog id="preferences" aria-labelledby="preferencesTitle">
+ <form id="desktopForm">
+  <div class="controls"><h2 id="preferencesTitle">桌面设置</h2><button type="button" id="closePreferences">关闭</button></div>
+  <section>
+   <div class="controls"><label for="channel">采集浏览器</label><select id="channel"></select></div>
+   <small>每种浏览器都有独立的采集目录。首次使用时请登录小红书，不会读取日常浏览器资料。</small>
+   <label><input type="checkbox" id="background"> 关闭窗口后在后台继续巡查</label>
+   <label><input type="checkbox" id="autostart"> 登录电脑后自动启动</label>
+   <small>关机或休眠期间无法采集。恢复后会在空闲时段合并补采一次，保留错过的时段记录。</small>
+  </section>
+  <section>
+   <h3>巡查与登录提醒</h3>
+   <label><input type="checkbox" id="nativeNotice"> 系统通知</label>
+   <label><input type="checkbox" id="feishu"> 同时通知飞书群</label>
+   <div id="botFields" hidden>
+    <label for="hook">飞书机器人 Webhook</label>
+    <input type="password" id="hook" maxlength="250" autocomplete="off">
+    <label for="sign">签名密钥（选填）</label>
+    <input type="password" id="sign" maxlength="1024" autocomplete="off">
+    <small>群内只发送项目名称、命中数量和需处理的状态。更换机器人地址时请一起更新签名密钥。</small>
+    <label id="clearSignLine" hidden><input type="checkbox" id="clearSign"> 清除原签名密钥</label>
+   </div>
+   <div class="controls"><small id="botStatus"></small><label id="forgetLine" hidden><input id="forget" type="checkbox"> 删除机器人配置</label></div>
+  </section>
+  <section>
+   <div class="controls"><h3>本机数据</h3><small id="desktopVersion"></small></div>
+   <div class="dataTools"><button id="backupData" type="button">备份数据库</button><button type="button" id="importData">导入历史数据</button><button type="button" id="dataFolder">打开数据目录</button></div>
+   <small>备份含笔记、评论、配图、规则和本机加密配置。请妥善保存，登录目录单独保留在本机。</small>
+  </section>
+  <div class="controls savePrefs"><span role="status" id="prefsMessage"></span><button class="primary" id="savePreferences">保存设置</button></div>
+ </form>
+</dialog>
+<dialog id="entryDialog" aria-labelledby="entryTitle">
+ <form id="entryForm">
+  <h2 id="entryTitle">更新笔记链接</h2>
+  <p id="entryLabel"></p>
+  <textarea id="entryLink" required placeholder="粘贴同一篇笔记的新分享链接"></textarea>
+  <small>对后续巡查和未完成任务生效。历史快照不变。</small>
+  <span role="alert" id="entryError" class="alert"></span>
+  <div class="controls"><button type="button" id="entryCancel">取消</button><button class="primary">更新链接</button></div>
  </form>
 </dialog>
 <dialog id="plan">

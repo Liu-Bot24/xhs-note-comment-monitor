@@ -39,6 +39,7 @@ export function aiServer(store,options={}){
       res.end(JSON.stringify(result))
     }
     try{
+      if(options.authorize&&!options.authorize(req))throw new Problem('请通过桌面应用访问。',403)
       const host=req.headers.host
       const url=new URL(req.url,'http://localhost')
       const path=url.pathname
@@ -52,7 +53,9 @@ export function aiServer(store,options={}){
         const [ext,type]=files.get(path)
         const file=readFileSync(new URL('./public/ai.'+ext,import.meta.url))
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'})
-        return res.end(ext==='html'?file.toString('utf8').replaceAll('http://127.0.0.1:8795/',home.href):file)
+        if(ext!=='html')return res.end(file)
+        const html=file.toString('utf8').replaceAll('http://127.0.0.1:8795/',home.href)
+        return res.end(options.desktop?html.replace('<body>','<body class="desktop">'):html)
       }
       if(get&&path==='/ai/api/status')return send(ai.status())
       if(get&&path==='/ai/api/runs')return send(ai.runs())
