@@ -44,7 +44,7 @@ if(previousBinary){
         body:JSON.stringify({token:value})})).json()
       return {version:old.version,saved:stored.tencentStored}
     },sample)
-    assert.deepEqual(state,{version:'1.0.0',saved:true})
+    assert.ok(['1.0.0','1.1.0'].includes(state.version)&&state.saved)
   }finally{await previous.close()}
 }
 for(const pass of [1,2]){
@@ -72,7 +72,7 @@ for(const pass of [1,2]){
       assert.equal(await app.evaluate(({app})=>app.isPackaged),Boolean(binary))
       if(previousBinary){
         assert.equal(await page.evaluate(()=>fetch('/api/status').then(r=>r.json()).then(s=>s.tencent)),true)
-        console.log('PASS 1.0.0 to 1.1.0 with existing encrypted configuration')
+        console.log('PASS upgrade to 1.1.1 with existing encrypted configuration')
       }
       if(binary){
         const run=await app.evaluate(async({app},{exe,path})=>{

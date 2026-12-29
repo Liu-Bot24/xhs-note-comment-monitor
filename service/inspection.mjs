@@ -1,4 +1,4 @@
-import {createHash,randomUUID} from 'node:crypto'
+import {randomUUID} from 'node:crypto'
 import {Problem} from './store.mjs'
 
 const quarter=900000, day=96*quarter
@@ -17,13 +17,6 @@ export function nextTime(p,date,includeCurrent=false){
   const ranges=windows(p.slots,midnight(date))
   const range=ranges.find(w=>includeCurrent?w.end>now:w.start>now)
   return new Date(range?.start??ranges[0].start+day).toISOString()
-}
-
-function fingerprint(c){
-  const images=JSON.parse(c.details).images??[]
-  // Signed URL rotation and like counts do not change the text being evaluated.
-  const keys=images.map(i=>i.fileId||i.url?.split('?')[0]||null)
-  return createHash('sha256').update(JSON.stringify([c.content,c.root_id,c.parent_id,c.deleted,keys])).digest('hex')
 }
 
 export function inspections(store,queue,clock=()=>new Date(),{catchUp=false}={}){
@@ -71,9 +64,9 @@ export function inspections(store,queue,clock=()=>new Date(),{catchUp=false}={})
     const seen=sql('SELECT * FROM seen WHERE plan_id=? AND note_id=? AND comment_id=?')
     const update=sql(`INSERT INTO seen VALUES(?,?,?,?,?) ON CONFLICT(plan_id,note_id,comment_id)
       DO UPDATE SET fingerprint=excluded.fingerprint,capture_id=excluded.capture_id`)
-    for(const c of sql('SELECT * FROM comments WHERE capture_id=? ORDER BY ordinal').iterate(note.capture_id)){
+    for(const c of sql('SELECT comment_id,fingerprint,deleted FROM capture_comments WHERE capture_id=? ORDER BY ordinal').iterate(note.capture_id)){
       const before=seen.get(id,note.note_id,c.comment_id)
-      const hash=fingerprint(c)
+      const hash=c.fingerprint
       if(before?.fingerprint===hash)continue
       update.run(id,note.note_id,c.comment_id,hash,note.capture_id)
       if(baseline)continue
@@ -225,14 +218,13 @@ export function inspections(store,queue,clock=()=>new Date(),{catchUp=false}={})
       throw new Problem('筛选参数无效')
     return sql(`SELECT r.*,p.project_id,p.prompt,i.task_id,n.note_id,n.title,n.body,n.author AS blogger,n.published_url,
       c.kind,c.root_id,c.parent_id,c.content,c.author,c.deleted,root.content AS root_content,
-      parent.content AS parent_content,old.content AS previous_content,
-      (SELECT json_group_array(image_id) FROM images a WHERE a.capture_id=c.capture_id AND a.comment_id=c.comment_id) AS images
+      (SELECT x.content FROM capture_comments x WHERE x.capture_id=c.capture_id AND x.comment_id=c.parent_id) AS parent_content,
+      (SELECT x.content FROM capture_comments x WHERE x.capture_id=r.previous_capture AND x.comment_id=c.comment_id) AS previous_content,
+      (SELECT json_group_array(image_id) FROM capture_images a WHERE a.capture_id=c.capture_id AND a.comment_id=c.comment_id) AS images
       FROM reviews r JOIN plans p USING(plan_id)
-      JOIN comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
+      JOIN capture_comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
       JOIN notes n ON n.capture_id=c.capture_id JOIN items i ON i.item_id=n.item_id
-      JOIN comments root ON root.capture_id=c.capture_id AND root.comment_id=c.root_id
-      LEFT JOIN comments parent ON parent.capture_id=c.capture_id AND parent.comment_id=c.parent_id
-      LEFT JOIN comments old ON old.capture_id=r.previous_capture AND old.comment_id=c.comment_id
+      JOIN capture_comments root ON root.capture_id=c.capture_id AND root.comment_id=c.root_id
       WHERE coalesce(r.decision,'pending')=? AND r.review_id>? ORDER BY r.review_id LIMIT ?`).all(filter,after,limit)
       .map(row=>reviewProjects({...row,images:JSON.parse(row.images)}))
   }
@@ -257,7 +249,7 @@ export function inspections(store,queue,clock=()=>new Date(),{catchUp=false}={})
       if(!Number.isSafeInteger(after)||after<0)throw new Problem('游标无效')
       return sql(`SELECT a.*,p.project_id,r.plan_id,r.capture_id,r.comment_id,r.reason,n.note_id,n.published_url,c.content
         FROM alerts a JOIN reviews r USING(review_id) JOIN plans p USING(plan_id) JOIN notes n ON n.capture_id=r.capture_id
-        JOIN comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
+        JOIN capture_comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
         WHERE a.alert_id>? ORDER BY a.alert_id LIMIT 100`).all(after).map(reviewProjects)
     }}
 }

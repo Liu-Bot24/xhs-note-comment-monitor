@@ -248,7 +248,7 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
   }
   function scan(){
     const rows=sql(`SELECT r.review_id,c.content,p.prompt FROM reviews r JOIN plans p USING(plan_id)
-      JOIN comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
+      JOIN capture_comments c ON c.capture_id=r.capture_id AND c.comment_id=r.comment_id
       LEFT JOIN ai_keyword_scan k USING(review_id) WHERE k.review_id IS NULL ORDER BY r.review_id LIMIT 500`).all()
     if(!rows.length)return
     const insert=sql('INSERT OR IGNORE INTO ai_keyword_scan VALUES(?,?,?)')
@@ -273,10 +273,12 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
     const read=sql(`SELECT v.review_id,v.plan_id,v.capture_id,v.comment_id,v.change,coalesce(v.decision,'pending') decision,
       v.reason,v.evaluator,v.decided_at,n.note_id,n.title,n.author blogger,n.published_url,i.task_id,
       c.author,c.kind,c.content,c.root_id,c.parent_id,c.deleted,json_extract(c.details,'$.time') stamp,
-      p.content parent_content,p.author parent_author,o.category,o.evidence,o.resolution
+      (SELECT p.content FROM capture_comments p WHERE p.capture_id=c.capture_id AND p.comment_id=c.parent_id) parent_content,
+      (SELECT p.author FROM capture_comments p WHERE p.capture_id=c.capture_id AND p.comment_id=c.parent_id) parent_author,
+      k.hits cached_hits,o.category,o.evidence,o.resolution
       FROM reviews v JOIN notes n USING(capture_id) JOIN items i USING(item_id)
-      JOIN comments c ON c.capture_id=v.capture_id AND c.comment_id=v.comment_id
-      LEFT JOIN comments p ON p.capture_id=c.capture_id AND p.comment_id=c.parent_id
+      JOIN capture_comments c ON c.capture_id=v.capture_id AND c.comment_id=v.comment_id
+      LEFT JOIN ai_keyword_scan k USING(review_id)
       LEFT JOIN ai_output o USING(review_id)
       WHERE v.plan_id=? AND v.capture_id=? ORDER BY v.review_id`)
     const memberships=new Map()
@@ -284,7 +286,8 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
       if(!cap.capture_id)continue
       for(const row of read.iterate(run.plan_id,cap.capture_id)){
         if(!rule.model&&row.decision==='pending')row.decision='off'
-        row.hits=matches(row.content,rule.groups)
+        row.hits=row.cached_hits==null?matches(row.content,rule.groups):JSON.parse(row.cached_hits)
+        delete row.cached_hits
         counts[row.decision]++
         if(!memberships.has(row.capture_id))memberships.set(row.capture_id,patrol.reviewProjects(row).projects)
         const projects=memberships.get(row.capture_id)
@@ -309,7 +312,7 @@ export function analysis(store,patrol,{request=fetch,vault}={}){
   function resolve(id,resolution){
     if(![null,'handled','dismissed'].includes(resolution))throw new Problem('无效的处理状态')
     const r=sql(`SELECT v.decision,c.content,p.prompt FROM reviews v JOIN plans p USING(plan_id)
-      JOIN comments c ON c.capture_id=v.capture_id AND c.comment_id=v.comment_id WHERE v.review_id=?`).get(id)
+      JOIN capture_comments c ON c.capture_id=v.capture_id AND c.comment_id=v.comment_id WHERE v.review_id=?`).get(id)
     if(!r||(!['flag','uncertain'].includes(r.decision)&&!matches(r.content,policy(r.prompt).groups).length))throw new Problem('找不到命中记录',404)
     sql('INSERT INTO ai_output(review_id,resolution) VALUES(?,?) ON CONFLICT(review_id) DO UPDATE SET resolution=excluded.resolution').run(id,resolution)
     return {id,resolution}

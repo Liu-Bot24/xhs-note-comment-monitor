@@ -3,21 +3,29 @@ import {randomUUID,createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {parseLinks,MAX_LINKS} from '../src/sources.js'
 import {privateEntries} from './entries.mjs'
+import {historyWriter,initializeHistory} from './comment-history.mjs'
 
 const now=()=>new Date().toISOString()
 export class Problem extends Error {
   constructor(message,status=400){super(message); this.status=status}
 }
 
-export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
+export function openStore(path,{attach=false,linkVault,onAttempt,backupMade=false}={}) {
   const db=new DatabaseSync(path)
-  if(attach)db.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=3000;')
-  else db.exec(readFileSync(new URL('./schema.sql',import.meta.url),'utf8'))
   const statements=new Map()
   const sql=text=>{
     if(!statements.has(text))statements.set(text,db.prepare(text))
     return statements.get(text)
   }
+  try{
+    if(attach){
+      db.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=3000;')
+      if(!sql("SELECT 1 FROM sqlite_schema WHERE type='view' AND name='capture_comments'").get())
+        throw new Problem('请先启动新版采集服务，完成历史评论升级。')
+    }
+    else initializeHistory(db,sql,readFileSync(new URL('./schema.sql',import.meta.url),'utf8'),path,backupMade)
+  }catch(error){db.close();throw error}
+  const history=historyWriter(sql)
   function transaction(action) {
     db.exec('BEGIN IMMEDIATE')
     try {
@@ -122,9 +130,15 @@ export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
   function task(id){
     const t=sql('SELECT t.*,p.project_id,j.name AS project FROM tasks t JOIN project_tasks p USING(task_id) JOIN projects j USING(project_id) WHERE task_id=?').get(id)
     if(!t)throw new Problem('任务不存在',404)
+    if(t.source==='inspection'){
+      const run=sql('SELECT changes,finished_at FROM runs WHERE task_id=?').get(id)
+      if(run?.finished_at)t.changes=run.changes
+    }
     const items=sql(`SELECT i.*,n.capture_id,n.note_id,n.published_url,n.title,n.author,n.reported_count,n.root_count,n.reply_count,
-      (SELECT count(*) FROM images WHERE capture_id=n.capture_id) AS image_count,
-      (SELECT count(*) FROM images WHERE capture_id=n.capture_id AND state='saved') AS saved_images
+      ((SELECT count(*) FROM images WHERE capture_id=n.capture_id)+
+       (SELECT count(*) FROM reused_images WHERE capture_id=n.capture_id)) AS image_count,
+      ((SELECT count(*) FROM images WHERE capture_id=n.capture_id AND state='saved')+
+       (SELECT count(*) FROM reused_images r JOIN images a USING(image_id) WHERE r.capture_id=n.capture_id AND a.state='saved')) AS saved_images
       FROM items i LEFT JOIN latest n ON n.item_id=i.item_id WHERE i.task_id=? ORDER BY i.ordinal`).all(id)
     const selected=sql('SELECT p.project_id,p.name FROM runs r JOIN plan_projects m USING(plan_id) JOIN projects p USING(project_id) WHERE r.task_id=? ORDER BY p.rowid').all(id)
     t.projects=selected.length?selected:[{project_id:t.project_id,name:t.project}]
@@ -173,24 +187,36 @@ export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
           rootCount,replyCount,JSON.stringify(details)).lastInsertRowid
       function pictures(pics,comment=null){
         for(const [index,p] of (pics??[]).entries()){
+          const encoded=JSON.stringify(p)
+          if(!item.save_images){
+            const previous=sql(`SELECT a.image_id FROM images a JOIN notes n USING(capture_id)
+              WHERE n.note_id=? AND a.comment_id IS ? AND a.ordinal=? AND a.url IS ? AND a.details=?
+              AND a.state IN ('link','missing','saved') ORDER BY a.state='saved' DESC,a.image_id LIMIT 1`)
+              .get(id,comment,index+1,p.url??null,encoded)
+            if(previous){
+              sql('INSERT INTO reused_images VALUES(?,?)').run(capture,previous.image_id)
+              continue
+            }
+          }
           sql(`INSERT INTO images(capture_id,comment_id,ordinal,url,width,height,state,details) VALUES(?,?,?,?,?,?,?,?)`)
             .run(capture,comment,index+1,p.url??null,p.width??null,p.height??null,
-              !p.url?'missing':item.save_images?'pending':'link',JSON.stringify(p))
+              !p.url?'missing':item.save_images?'pending':'link',encoded)
         }
       }
       pictures(details.images)
-      let order=0
+      const rows=[]
       function put({replies,...c},root=null){
         if(!c.id)throw new Problem('missing_comment_id')
-        sql('INSERT INTO comments VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(capture,c.id,++order,root?'reply':'comment',
-          root??c.id,root?c.replyTo??null:null,c.authorId??null,c.author??null,c.text??'',
-          Number(c.deleted??(c.text==='原评论已删除')),JSON.stringify(c))
-        pictures(c.images,c.id)
+        rows.push({comment_id:c.id,ordinal:rows.length+1,kind:root?'reply':'comment',
+          root_id:root??c.id,parent_id:root?c.replyTo??null:null,author_id:c.authorId??null,
+          author:c.author??null,content:c.text??'',deleted:Number(c.deleted??(c.text==='原评论已删除')),details:c})
       }
       for(const c of comments){
         put(c)
         for(const r of c.replies??[])put(r,c.id)
       }
+      history.save(capture,id,rows)
+      for(const row of rows)pictures(row.details.images,row.comment_id)
       return capture
     })
   }
@@ -206,12 +232,12 @@ export function openStore(path,{attach=false,linkVault,onAttempt}={}) {
     if(!note)throw new Problem('记录不存在',404)
     const {details,...fields}=note
     const pics=new Map()
-    for(const {details,...p} of sql('SELECT * FROM images WHERE capture_id=? ORDER BY image_id').iterate(capture)){
+    for(const {details,...p} of sql('SELECT * FROM capture_images WHERE capture_id=? ORDER BY ordinal,image_id').iterate(capture)){
       if(!pics.has(p.comment_id))pics.set(p.comment_id,[])
       pics.get(p.comment_id).push({...JSON.parse(details),...p,path:p.sha256?'/api/images/'+p.image_id:null})
     }
     const roots=new Map()
-    for(const {details,...c} of sql('SELECT * FROM comments WHERE capture_id=? ORDER BY ordinal').iterate(capture)){
+    for(const {details,fingerprint,version_id,...c} of sql('SELECT * FROM capture_comments WHERE capture_id=? ORDER BY ordinal').iterate(capture)){
       const row={...JSON.parse(details),...c,images:pics.get(c.comment_id)??[]}
       if(c.kind==='comment')roots.set(c.comment_id,{...row,replies:[]})
       else roots.get(c.root_id).replies.push(row)

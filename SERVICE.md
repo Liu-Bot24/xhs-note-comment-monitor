@@ -94,7 +94,9 @@
 | POST /api/reviews/{id} | decision 取 pass、flag、uncertain，附 reason 和 evaluator。每条只接受一次 |
 | GET /api/alerts?after=0 | 按 alert_id 拉取待通知的问题评论，消费方保存游标 |
 
-主关系为 projects → project_tasks → tasks → items → notes。一次采集由 capture_id 标识，评论唯一键为 capture_id 和 comment_id。kind 为 comment 或 reply，root_id 指向所在主评论，parent_id 保留直接回复对象。看不到上级时保留原 ID，不猜测。images.comment_id 为空代表笔记配图，非空代表具体主评论或楼中楼的配图。details 列包含结构化扩展字段。
+主关系为 projects → project_tasks → tasks → items → notes。一次采集由 capture_id 标识。查询当轮评论使用 `capture_comments`，唯一键为 capture_id 和 comment_id。kind 为 comment 或 reply，root_id 指向所在主评论，parent_id 保留直接回复对象。看不到上级时保留原 ID，不猜测。查询当轮图片使用 `capture_images`，comment_id 为空代表笔记配图，非空代表具体主评论或楼中楼的配图。details 列包含结构化扩展字段。
+
+从桌面版 1.1.1 对应的代码起，`comments` 只存不同的评论内容版本。版本按笔记 ID、评论 ID 和内容指纹区分。各轮快照可共享版本及相同的评论列表。旧的按 capture_id 查询 comments 或 images 的脚本请改查上述两个视图，`ai_comments` 用法保持不变。旧库需先由新版采集主进程完成迁移，再启动独立的模型进程。迁移前会保留一份 SQLite 备份，核对数据成功后再提交。
 
 ```sql
 SELECT project_id, task_id, note_id, blogger, title, comment_id, kind,

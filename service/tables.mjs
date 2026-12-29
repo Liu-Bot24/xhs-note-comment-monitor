@@ -34,8 +34,13 @@ export function tables(store,task){
   function* images(){
     for(const i of task.items){
       if(!i.capture_id)continue
-      for(const p of store.sql(`SELECT a.*,c.kind,c.root_id FROM images a LEFT JOIN comments c USING(capture_id,comment_id)
-        WHERE a.capture_id=? ORDER BY image_id`).iterate(i.capture_id)){
+      for(const p of store.sql(`SELECT a.*,
+        (SELECT c.kind FROM capture_comments c WHERE c.capture_id=a.capture_id AND c.comment_id=a.comment_id) kind,
+        (SELECT c.root_id FROM capture_comments c WHERE c.capture_id=a.capture_id AND c.comment_id=a.comment_id) root_id
+        FROM capture_images a
+        WHERE a.capture_id=? ORDER BY
+          (SELECT c.ordinal FROM capture_comments c WHERE c.capture_id=a.capture_id AND c.comment_id=a.comment_id),
+          a.ordinal,a.image_id`).iterate(i.capture_id)){
         yield [i.ordinal,i.title,!p.comment_id?'笔记':p.kind==='reply'?'楼中楼':'主评论',p.ordinal,p.url,p.width,p.height,
           p.state,p.image_id,p.comment_id,p.root_id,i.note_id,task.task_id,i.item_id,p.sha256,i.project??task.project,i.project_ids?.join('、')??task.project_id]
       }

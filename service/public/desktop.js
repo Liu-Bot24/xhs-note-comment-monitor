@@ -136,7 +136,7 @@ export function setup({el,api,warn,refresh}){
         const data=await call(action,{})
         if(data.cancelled)return
         if(action==='import'){
-          message('已导入 '+data.tasks+' 个任务、'+data.notes+' 份笔记快照、'+data.comments+' 条评论及回复。巡查计划需手动启用。'+(data.lockedLinks?'有 '+data.lockedLinks+' 个原始入口无法解密，请更新对应链接。':''))
+          message('已导入 '+data.tasks+' 个任务、'+data.notes+' 份笔记快照。评论及回复共 '+data.comments+' 条记录，去重后保存 '+data.commentVersions+' 个版本。巡查计划需手动启用。'+(data.lockedLinks?'有 '+data.lockedLinks+' 个原始入口无法解密，请更新对应链接。':''))
           await refresh()
         }else if(action==='backup')message('备份完整性检查通过，已定位到备份文件。')
       }catch(e){message(e.message,true)}

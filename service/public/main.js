@@ -84,7 +84,8 @@ function draw(tasks){
     d.open=opened.has(d.id)||(!last&&tasks.length===1)||t.state==='blocked'
     const count=k=>t.items.reduce((n,i)=>n+(i[k]??0),0)
     const pics=t.source==='import'?'历史数据无图片字段':t.save_images?('配图 '+count('saved_images')+' / '+count('image_count')):('图片链接 '+count('image_count'))
-    element(d,'summary',count('root_count')+' 主评论　'+count('reply_count')+' 楼中楼　'+pics)
+    const changed=Number.isInteger(t.changes)?'　新增或变化 '+t.changes+' 条':''
+    element(d,'summary',count('root_count')+' 主评论　'+count('reply_count')+' 楼中楼'+changed+'　'+pics)
     element(d,'code','采集任务 ID  '+t.task_id+(t.duplicates?' · 已合并 '+t.duplicates+' 条重复链接':''))
     if(t.write?.reason)element(d,'p',t.write.reason,'alert')
     for(const i of t.items){

@@ -13,8 +13,7 @@ const messages={
 
 export function notices(workspace,{notify,request=fetch}){
   const {store,get,set,webhookVault}=workspace
-  const {sql,db,transaction}=store
-  db.exec("CREATE TABLE IF NOT EXISTS desktop_sent(review_id INTEGER PRIMARY KEY REFERENCES reviews,at TEXT NOT NULL) STRICT")
+  const {sql,transaction}=store
   if(get('noticeEvent')===null)set('noticeEvent',sql('SELECT coalesce(max(event_id),0) n FROM events').get().n)
   let busy,closed=false
   function access(){

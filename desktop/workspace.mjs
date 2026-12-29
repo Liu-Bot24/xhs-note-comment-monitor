@@ -6,7 +6,7 @@ import {openStore} from '../service/store.mjs'
 import {modelVault} from '../service/model-key.mjs'
 
 export const protocolVersion=1
-const revision=1
+const revision=2
 
 // Keep each ciphertext tied to its type and original owner, even in a copied database.
 function vaultFor(safeStorage,purpose,keys){
@@ -45,17 +45,18 @@ export function backupTo(db,path){
 export function workspace(dir,safeStorage){
   mkdirSync(dir,{recursive:true,mode:0o700})
   const path=join(dir,'notes.sqlite')
+  let backupMade=false
   if(existsSync(path)){
     const db=new DatabaseSync(path,{readOnly:true})
     try{
       const v=db.prepare('PRAGMA user_version').get().user_version
       if(v>revision)throw Error('数据库来自较新版本，请更新笔记巡查后打开。')
-      if(v<revision)backupTo(db,join(dir,'before-upgrade-'+Date.now()+'.sqlite'))
+      if(v<revision){backupTo(db,join(dir,'before-upgrade-'+Date.now()+'.sqlite'));backupMade=true}
     }finally{db.close()}
   }
   const identity={protocolVersion}
   const keys={}
-  const store=openStore(path,{linkVault:vaultFor(safeStorage,'link',keys),onAttempt(sql,item,at){
+  const store=openStore(path,{backupMade,linkVault:vaultFor(safeStorage,'link',keys),onAttempt(sql,item,at){
     sql(`INSERT INTO desktop_attempts(attempt_id,item_id,attempt,device_id,started_at)
        SELECT ?,item_id,attempts,?,? FROM items WHERE item_id=?`).run(randomUUID(),identity.deviceId,at,item.item_id)
   }})
@@ -114,6 +115,9 @@ export function workspace(dir,safeStorage){
           device_id TEXT NOT NULL,started_at TEXT NOT NULL,UNIQUE(item_id,attempt)
         ) STRICT;
         CREATE INDEX IF NOT EXISTS desktop_attempt_times ON desktop_attempts(started_at);
+        CREATE TABLE IF NOT EXISTS desktop_sent(
+          review_id INTEGER PRIMARY KEY REFERENCES reviews,at TEXT NOT NULL
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS desktop_tasks(
           task_id TEXT PRIMARY KEY REFERENCES tasks,workspace_id TEXT NOT NULL,actor_id TEXT NOT NULL
         ) STRICT;`)
