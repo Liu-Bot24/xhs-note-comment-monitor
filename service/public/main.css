@@ -21,6 +21,7 @@ button:disabled{opacity:.55;cursor:wait}
 aside{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:9px;border-right:1px solid var(--border);padding:20px;background:var(--tint)}
 aside strong,.ok{color:var(--action)}
 aside img{image-rendering:pixelated;border:12px solid white;box-sizing:content-box}
+aside span{overflow-wrap:anywhere;max-width:100%}
 aside span,small,time,.empty,.controls label{font-size:14px;color:var(--muted)}
 form{padding:24px;display:flex;flex-direction:column;gap:14px}
 textarea,#token{padding:13px;display:block;width:100%;font:inherit;border-radius:7px;border:1px solid #d5d5d9;color:var(--ink)}

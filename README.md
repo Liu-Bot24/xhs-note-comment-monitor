@@ -8,13 +8,31 @@
 
 ## 启动
 
-需要 Node.js 22.13 或更新版本。Windows 还需要 PowerShell 7 来加密保存授权。安装依赖和独立 Firefox 后启动服务。
+需要 Node.js 22.13 或更新版本。Windows 还需 PowerShell 7。请在服务实际运行的机器上，用运行服务的账号进入项目目录。**Linux 需额外安装 Firefox 系统依赖**，容器内也需要安装。
+
+先在项目目录安装依赖。
 
 ```sh
 npm ci --omit=dev
-npx playwright install firefox
+```
+
+仅 Linux 需要管理员安装系统依赖。下面以 Debian / Ubuntu 为例。
+
+```sh
+sudo node node_modules/playwright/cli.js install-deps firefox
+```
+
+再用服务账号安装浏览器、验证取码并启动。
+
+```sh
+npm run browser:install
+npm run doctor:login
 npm start
 ```
+
+`browser:install` 安装专用 Firefox 并验证无界面启动。`doctor:login` 只检查能否打开小红书登录页并取得二维码图片，不会扫码登录。
+
+**已经部署过或出现「未取得二维码」？** 请看[更新步骤、系统依赖、远程访问和错误编号](DEPLOY.md)。保留原来的数据目录与服务账号，不要重复导入等待中的任务。
 
 打开[采集首页](http://127.0.0.1:8794/)，用小红书 App 扫码。选择项目，粘贴链接或从 Excel、腾讯文档导入。项目名留空的行归入当前项目。完成后，在「最近采集任务」查看数据或下载 Excel。
 

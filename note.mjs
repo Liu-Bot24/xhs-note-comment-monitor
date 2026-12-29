@@ -1,11 +1,7 @@
 import {noteFields,commentFields as comment} from './service/fields.mjs'
-import {existsSync} from 'node:fs'
-import {resolve} from 'node:path'
+import './service/browser-path.mjs'
 import {pathToFileURL} from 'node:url'
 import {identify,parseLinks,MAIN,SHORT} from './src/sources.js'
-
-const engines=resolve(import.meta.dirname,'output/playwright/engines')
-if(existsSync(engines)) process.env.PLAYWRIGHT_BROWSERS_PATH ??= engines
 
 export function threads(id) {
   const roots=new Map(), pending=new Set()

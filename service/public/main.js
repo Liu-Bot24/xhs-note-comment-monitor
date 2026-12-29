@@ -410,6 +410,11 @@ async function refresh(){
     const [name,hint]=auth[s.auth]
     el('state').textContent=s.sessionRestored&&s.auth==='ready'?'小红书登录态已恢复':name
     el('hint').textContent=s.sessionSaveError?'加密保存失败，当前会话仍可使用':s.sessionRestored?'下次采集时核验登录状态':s.sessionStored&&s.auth==='ready'?'登录态已加密保存':hint
+    if(s.loginIssue){
+      const issue=s.loginIssue
+      el('state').textContent=issue.message
+      el('hint').textContent=issue.action+'（'+issue.code+(issue.http?' · HTTP '+issue.http:'')+'）'
+    }
     el('auth').hidden=['starting','waiting_scan'].includes(s.auth)
     const clearLogin=s.auth==='ready'||s.auth==='locked'
     el('auth').textContent=s.auth==='locked'?'清除登录态':s.auth==='ready'?'退出登录':s.auth==='browser_error'?'重试连接':'获取二维码'
@@ -424,6 +429,18 @@ async function refresh(){
     el('code').hidden=!s.hasCode
     if(s.hasCode&&s.version!==version){
       version=s.version
+      const seen=version
+      let retries=0
+      el('code').onerror=()=>{
+        if(version!==seen)return
+        if(retries<2){
+          retries++
+          setTimeout(()=>{if(version===seen)el('code').src='/api/qr.png?v='+seen+'&retry='+retries},600)
+        }else{
+          el('code').hidden=true
+          warn('服务已取得二维码，但浏览器无法加载图片。请检查 /api/qr.png 的代理或缓存设置。')
+        }
+      }
       el('code').src='/api/qr.png?v='+version
     }
     if(!s.hasCode){version=undefined;el('code').removeAttribute('src')}

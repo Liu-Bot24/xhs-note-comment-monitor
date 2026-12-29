@@ -42,8 +42,8 @@ export function assistance(store,{assistOrigin,webhook,signKey,notifyRequest=fet
     if(!ticket||data.ticket!==ticket||Date.now()>=expires)throw new Problem('链接已失效，请使用群内最新消息',403)
     if(completed)return {auth:'ready'}
     if(data.refresh===true)queue.login()
-    const {auth,version}=queue.status()
-    return {auth,version,qr:queue.code()?.toString('base64')}
+    const {auth,version,loginIssue}=queue.status()
+    return {auth,version,loginIssue,qr:queue.code()?.toString('base64')}
   }
   return {host:origin?.host,origin:origin?.origin,code,done,check,finish:()=>pending}
 }

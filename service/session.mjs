@@ -1,4 +1,5 @@
 // The dedicated browser profile and QR remain temporary. Store only encrypted first-party state.
+import {getLoginQR,loginIssue} from './login.mjs'
 import {credentials,xhsState} from './credentials.mjs'
 import {readDirect,retainPage} from './direct.mjs'
 import {readNote} from '../note.mjs'
@@ -17,17 +18,7 @@ export async function signIn(context,onCode,timeout=150000,retain=false){
   let keep=false
   const page=await context.newPage()
   try{
-    await page.goto('https://www.xiaohongshu.com/explore',{waitUntil:'domcontentloaded',timeout:25000})
-    const dialog=page.locator('.login-container').first()
-    if(!await dialog.isVisible())await page.getByText('登录',{exact:true}).first().click({timeout:10000}).catch(()=>{})
-    const image=dialog.locator('.qrcode-img').first()
-    await image.waitFor({timeout:15000})
-    await page.waitForFunction(()=>{
-      const img=document.querySelector('.login-container .qrcode-img')
-      return img?.complete&&img.naturalWidth>0
-    },null,{timeout:12000})
-    if(new URL(page.url()).origin!=='https://www.xiaohongshu.com')throw new Error('login_origin')
-    onCode(await image.screenshot())
+    onCode(await getLoginQR(page))
     await page.waitForFunction(()=>!document.querySelector('.login-container')?.offsetHeight&&
       [...document.querySelectorAll('a[href*="/user/profile/"]')].some(e=>e.innerText.trim()==='我'),
       null,{timeout})
@@ -54,7 +45,7 @@ export async function checkLogin(context){
 
 export function worker(store,{launch=launchSession,login=signIn,storage=credentials(store),verifyLogin=checkLogin,direct=false,read=direct?readDirect:readNote,pictures=archive,idleMs=15000,assist,clock=()=>new Date()}={}){
   let {value:state,locked}=storage.read('xiaohongshu')
-  let context,qr,active,timer,closing=false,version=0
+  let context,qr,active,timer,issue=null,closing=false,version=0
   let restored=!!state,stored=!!state,saveError=false
   let auth=locked?'locked':state?'ready':'signed_out'
   async function remember(ctx){
@@ -75,7 +66,7 @@ export function worker(store,{launch=launchSession,login=signIn,storage=credenti
     }
   }
   let paused=!!store.sql("SELECT 1 FROM items WHERE state='blocked'").get()
-  function status(){return {reader:direct?'direct':'page',auth,version,paused,busy:!!active,hasCode:!!qr,sessionStored:stored,sessionRestored:restored,sessionSaveError:saveError}}
+  function status(){return {reader:direct?'direct':'page',auth,version,paused,busy:!!active,hasCode:!!qr,sessionStored:stored,sessionRestored:restored,sessionSaveError:saveError,loginIssue:issue}}
   async function release(refresh){
     const old=context
     context=undefined
@@ -87,13 +78,17 @@ export function worker(store,{launch=launchSession,login=signIn,storage=credenti
   }
   async function connect(task){
     auth='starting'
+    issue=null
+    let stage='launch'
     version++
     state=undefined
     await release(false)
     try{
       context=await launch()
       if(closing)return
+      stage='login'
       await login(context,bytes=>{
+        stage='confirm'
         qr=bytes
         auth='waiting_scan'
         store.event('qr_ready',task)
@@ -106,12 +101,16 @@ export function worker(store,{launch=launchSession,login=signIn,storage=credenti
       assist?.done()
       store.sql("UPDATE items SET state='queued',reason=NULL WHERE state='waiting_login'").run()
       store.event('authenticated',task)
-    }catch{
-      if(!closing){
-        auth=qr?'expired':'login_failed'
-        store.event(auth,task)
-      }
+    }catch(error){
+      qr=undefined
+      auth='starting'
       await release(false)
+      if(!closing){
+        issue=loginIssue(error,stage)
+        auth=issue.code==='qr_expired'?'expired':'login_failed'
+        store.event(auth,task)
+        store.event('login_issue.'+issue.code,task)
+      }
     }finally{qr=undefined}
   }
   async function run(forceLogin){
@@ -171,7 +170,8 @@ export function worker(store,{launch=launchSession,login=signIn,storage=credenti
   function start(force=false){
     if(active||closing)return
     clearTimeout(timer)
-    active=run(force).catch(async()=>{
+    active=run(force).catch(async error=>{
+      issue=loginIssue(error,'launch')
       auth='browser_error'
       store.event('browser_error')
       await release(false)
@@ -216,6 +216,7 @@ export function worker(store,{launch=launchSession,login=signIn,storage=credenti
       stored=restored=saveError=false
       state=undefined
       auth='signed_out'
+      issue=null
       await release(false)
     },
     async close(){

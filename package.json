@@ -8,6 +8,9 @@
   "exports": { ".": "./src/index.js" },
   "scripts": {
     "start": "node service/server.mjs --with-ai",
+    "browser:install": "node service/doctor.mjs --install",
+    "doctor": "node service/doctor.mjs",
+    "doctor:login": "node service/doctor.mjs --login",
     "start:ai": "node service/ai-server.mjs",
     "start:api": "node service/server.mjs --direct",
     "test:service": "node --test --test-concurrency=1 tests/core.test.mjs tests/note.test.mjs tests/service*.test.mjs",

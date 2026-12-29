@@ -1,14 +1,10 @@
 # 小红书笔记采集服务
 
-在项目根目录用 Node.js 22.13 或更新版本运行。服务使用 Node 内置 SQLite、Playwright Firefox 和原有 Excel 导出器。首次使用请在项目目录执行以下命令，再打开[采集首页](http://127.0.0.1:8794/)和[巡查结果](http://127.0.0.1:8796/ai/)。
+在项目根目录用 Node.js 22.13 或更新版本运行。服务使用 Node 内置 SQLite、Playwright Firefox 和原有 Excel 导出器。首次使用或从旧版升级请先查看[部署与登录排查](DEPLOY.md)，再打开[采集首页](http://127.0.0.1:8794/)和[巡查结果](http://127.0.0.1:8796/ai/)。
 
-```text
-npm ci --omit=dev
-npx playwright install firefox
-npm start
-```
+用运行服务的账号安装项目依赖后，Linux 先由管理员安装 Firefox 系统依赖，再以服务账号执行 `npm run browser:install` 和 `npm run doctor:login`。安装和启动都要使用相同的 `PLAYWRIGHT_BROWSERS_PATH` 配置。默认按显式环境变量、项目中与版本匹配的浏览器、Playwright 用户缓存的顺序选取浏览器。
 
-Linux 还需安装 Firefox 的系统依赖。本机若已有 `output/playwright/engines`，优先使用其中的浏览器，也可用 `PLAYWRIGHT_BROWSERS_PATH` 指定路径。数据库默认在 `data/notes.sqlite`，可用 `XHS_DATA_DIR` 指定目录，端口用 `PORT`。一个目录只运行一个服务进程。备份运行中的 SQLite 要使用一致性备份，不能单独复制正在写入的主文件。数据目录应仅限运行账号访问。
+数据库默认在 `data/notes.sqlite`，可用 `XHS_DATA_DIR` 指定目录，端口用 `PORT`。一个目录只运行一个服务进程。备份运行中的 SQLite 要使用一致性备份，不能单独复制正在写入的主文件。数据目录应仅限运行账号访问。
 
 ## 单页接口批量版
 
@@ -63,7 +59,7 @@ Linux 还需安装 Firefox 的系统依赖。本机若已有 `output/playwright/
 
 | 接口 | 内容 |
 |---|---|
-| GET /api/status、POST /api/login、GET /api/qr.png | 共享登录状态、开始登录、取当前二维码 |
+| GET /api/status、POST /api/login、GET /api/qr.png | 共享登录状态与 loginIssue 诊断、开始登录、取当前二维码 |
 | POST /api/logout、POST /api/resume | 退出共享登录、解除队列暂停 |
 | GET /api/events?after=0 | 登录及通知事件，用 event_id 继续读取 |
 | GET /api/projects、POST /api/projects | 项目列表、用 name 创建项目 |
